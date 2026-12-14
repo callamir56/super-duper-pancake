@@ -15,6 +15,7 @@ class Integration(unittest.TestCase):
     def setUpClass(cls):
         cls.lua = LuaRuntime(unpack_returned_tuples=True)
         cls.lua.execute((ROOT / 'tests/mock_server.lua').read_text())
+        cls.lua.execute("""Test.seedFrameworkCommands({'vanish','setarmor','healall','heal','car','removecar','setcoords','tp','setjob','cardel','dv','fix','repair','setmoney','giveaccountmoney','removeaccountmoney','giveitem','giveammo','giveweaponcomponent','clear','cls','clearall','clsall','refreshjobs','clearinventory','clearloadout','addadmin','save','saveall','coords','tpm','goto','bring','kill','freeze','unfreeze','noclip','players','kick','pskin','clrinv','clrlo','giveweapon'})""")
         for relative in [
             'config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua',
             'server/functions.lua', 'server/main.lua', 'menu/server/database.lua', 'menu/server/main.lua',
@@ -23,7 +24,7 @@ class Integration(unittest.TestCase):
         cls.lua.execute("Config.AdminLogConsole = false; Test.readyNow()")
 
     def setUp(self):
-        self.lua.execute("Test.reset(); Config.OwnerIdentifiers = {}; Config.Menu.AdminIdentifiers = {}; Test.resources = {}; Test.players[3].group = 'user'; Test.buckets[2] = 0")
+        self.lua.execute("Test.reset(); Config.OwnerIdentifiers = {}; Config.Menu.AdminIdentifiers = {}; Test.resources = {}; Test.players[3].group = 'user'; Test.buckets[2] = 0; for _,p in pairs(Test.players) do p.coords = nil end")
 
     def evaluate(self, code):
         return self.__class__.lua.eval(code)
@@ -199,6 +200,51 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate('Test.players[3].weapon.name'), 'WEAPON_PISTOL')
         self.assertEqual(self.evaluate('Test.players[3].weapon.ammo'), 250)
 
+    def test_framework_duplicates_are_replaced_without_esx_warnings(self):
+        self.assertEqual(self.evaluate('#Test.esxWarnings'), 0)
+        self.assertGreaterEqual(self.evaluate('Test.nativeRegistrations.fix'), 2)
+        self.assertEqual(self.evaluate('Test.commandOwners.fix'), 'es_extended')
+        self.__class__.lua.execute("Test.commands.noclip(5, {}); Test.commands.heal(5, {'3'}); Test.commands.clear(3, {})")
+        self.assertEqual(self.evaluate('Test.playerEvents[1].name'), 'esx_adminsystem:menu:toggleNoclip')
+        self.assertEqual(self.evaluate("Test.lastEvent('esx_basicneeds:healPlayer', 3).target"), 3)
+        self.assertEqual(self.evaluate('Test.playerEvents[2].name'), 'chat:clear')
+        self.assertIsNone(self.evaluate('Test.frameworkFallback'))
+
+    def test_native_commands_enforce_ranks_console_and_aces(self):
+        self.__class__.lua.execute("Test.commands.fix(3, {}); Test.commands.noclip(0, {}); Test.commands.kick(0, {'3', 'console reason'})")
+        self.assertEqual(self.evaluate("Test.lastEvent('esx:showNotification', 3).target"), 3)
+        self.assertEqual(self.evaluate('Test.drops[1].id'), 3)
+        self.assertEqual(self.evaluate('Test.drops[1].reason'), 'console reason')
+        self.assertTrue(self.evaluate("(function() for _,c in ipairs(Test.executed) do if c == 'add_ace group.helper command.fix allow' then return true end end return false end)()"))
+        self.assertTrue(self.evaluate("(function() for _,c in ipairs(Test.executed) do if c == 'add_ace group.founder command.addadmin allow' then return true end end return false end)()"))
+        self.assertTrue(self.evaluate("(function() for _,c in ipairs(Test.executed) do if c == 'add_ace group.user command.clear allow' then return true end end return false end)()"))
+        self.__class__.lua.execute("Test.commands.noclip(0, {})")
+        self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_console')
+
+    def test_native_argument_validation_and_aliases(self):
+        self.__class__.lua.execute("Test.commands['goto'](5, {})")
+        self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_argumentmismatch')
+        self.__class__.lua.execute("Test.commands['goto'](5, {'999'})")
+        self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_invalidplayerid')
+        self.__class__.lua.execute("Test.commands['goto'](5, {'me'})")
+        self.assertEqual(self.evaluate('Test.players[5].coords.x'), 50)
+        self.__class__.lua.execute("Test.commands.tp(5, {'-1.5', '2', '3'})")
+        self.assertEqual(self.evaluate('Test.players[5].coords.x'), -1.5)
+        self.assertEqual(self.evaluate('Test.players[5].coords.y'), 2)
+        self.__class__.lua.execute("Test.commands.giveitem(1, {'3', 'invalid', '1'})")
+        self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_invaliditem')
+        self.__class__.lua.execute("Test.commands.giveammo(1, {'3', 'invalid', '10'})")
+        self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_invalidweapon')
+
+    def test_esx_restart_reclaims_commands_and_suggestions(self):
+        before = self.evaluate('Test.nativeRegistrations.fix')
+        self.__class__.lua.execute("Test.resources.es_extended = 'started'; Test.emit('onResourceStart', nil, 'es_extended'); Test.runTimers()")
+        self.assertEqual(self.evaluate('Test.nativeRegistrations.fix'), before + 1)
+        self.assertEqual(self.evaluate('#Test.esxWarnings'), 0)
+        self.assertEqual(self.evaluate("Test.lastSuggestion('/fix', -1).data[1]"), '/fix')
+        self.__class__.lua.execute("Test.reset(); Test.emit('esx:playerLoaded', 5, 5, Test.players[5]); Test.runTimers()")
+        self.assertEqual(self.evaluate("Test.lastSuggestion('/fix', 5).data[1]"), '/fix')
+
     def test_manifest_has_database_and_single_resource(self):
         manifest = (RESOURCE / 'fxmanifest.lua').read_text()
         self.assertIn("'menu/server/database.lua'", manifest)
@@ -206,6 +252,21 @@ class Integration(unittest.TestCase):
         self.assertNotIn('WaveShield', manifest)
         self.assertIn("ui_page 'html/index.html'", manifest)
         self.assertEqual(list(ROOT.glob('*/fxmanifest.lua')), [RESOURCE / 'fxmanifest.lua'])
+
+    def test_manifest_lists_all_nui_files_explicitly(self):
+        manifest = (RESOURCE / 'fxmanifest.lua').read_text()
+        block = re.search(r'files\s*\{([^}]+)\}', manifest, re.S).group(1)
+        files = set(re.findall(r"'([^']+)'", block))
+        self.assertNotIn('*', block)
+        self.assertIn('html/components/adminpanel/index.css', files)
+        self.assertIn('html/components/quickmenu/index.css', files)
+        for path in files:
+            with self.subTest(path=path):
+                self.assertTrue((RESOURCE / path).is_file(), path)
+                self.assertGreater((RESOURCE / path).stat().st_size, 0, path)
+        html = (RESOURCE / 'html/index.html').read_text()
+        for path in re.findall(r'(?:src|href)="\./([^"#?]+)"', html):
+            self.assertIn('html/' + path, files, path)
 
     def test_nui_callbacks_and_locale_keys_are_present(self):
         client = (RESOURCE / 'menu/client/main.lua').read_text()

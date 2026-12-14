@@ -4,7 +4,7 @@ game 'gta5'
 
 name 'esx_adminsystem'
 author 'Sepehr Karimi - Team DevKrimi; TR (integrated admin menu)'
-version '1.1.0'
+version '1.1.1'
 license 'LGPL-3.0-or-later'
 description 'Unified ESX administration system and admin menu'
 url 'https://github.com/callamir56/super-duper-pancake'
@@ -35,11 +35,15 @@ client_scripts {
 
 ui_page 'html/index.html'
 files {
-    'html/**/*',
     'html/index.html', 'html/index.css', 'html/index.js',
-    'html/components/*/*.css', 'html/lib/*.js', 'html/lib/css/*.css',
-    'html/lib/licenses/*', 'html/webfonts/*', 'html/utils/*.js',
-    'locales/*.json',
+    'html/components/adminpanel/index.css', 'html/components/quickmenu/index.css',
+    'html/lib/vue.global.prod.js', 'html/lib/vuex.global.prod.js',
+    'html/lib/css/fontawesome.min.css', 'html/lib/css/solid.min.css',
+    'html/lib/licenses/fontawesome.txt', 'html/lib/licenses/inter.txt', 'html/lib/licenses/vue.txt',
+    'html/webfonts/fa-solid-900.ttf', 'html/webfonts/fa-solid-900.woff2',
+    'html/webfonts/inter-latin-wght-normal.woff2',
+    'html/utils/postNui.js',
+    'locales/en.json',
 }
 
 dependencies { 'es_extended', 'oxmysql', 'ox_lib' }

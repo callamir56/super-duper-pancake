@@ -1,5 +1,12 @@
 Locales['en'] = {
     commandgeneric_playerid = 'Player server ID',
+    commanderror_argumentmismatch = 'Invalid argument count (passed %s, wanted %s)',
+    commanderror_argumentmismatch_number = 'Invalid argument #%s: expected a number',
+    commanderror_argumentmismatch_string = 'Invalid argument #%s: expected text',
+    commanderror_invalidplayerid = 'Specified player is not online',
+    commanderror_invaliditem = 'Invalid item',
+    commanderror_invalidweapon = 'Invalid weapon',
+    commanderror_console = 'Command cannot be executed from console',
     armor_num = 'Armor amount (0-100)',
     command_bring = 'Bring a player to you',
     command_car = 'Spawn a vehicle',

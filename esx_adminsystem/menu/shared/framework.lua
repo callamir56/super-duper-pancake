@@ -1,6 +1,9 @@
 Framework = {}
 Framework.Name = 'esx'
 local ESX = exports['es_extended']:getSharedObject()
+AddEventHandler('onResourceStart', function(resource)
+    if resource == 'es_extended' then ESX = exports['es_extended']:getSharedObject() end
+end)
 local QBCore = nil
 
 local function detectInventory()

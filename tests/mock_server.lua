@@ -1,18 +1,22 @@
-Test = { events = {}, callbacks = {}, commands = {}, esxCommands = {}, queries = {}, sent = {}, drops = {}, buckets = {}, vehicles = {}, seats = {}, playerEvents = {}, timers = {}, resources = {}, fixtures = {}, ready = {} }
+Test = { events = {}, callbacks = {}, commands = {}, esxCommands = {}, esxWarnings = {}, nativeRegistrations = {}, commandOwners = {}, executed = {}, prints = {}, notifications = {}, queries = {}, sent = {}, drops = {}, buckets = {}, vehicles = {}, seats = {}, playerEvents = {}, timers = {}, resources = {}, fixtures = {}, ready = {} }
 
 local function player(id, group)
     local p = { source = id, identifier = 'char1:account' .. id, name = 'Player' .. id, group = group, inventory = {}, loadout = {} }
     function p.getGroup() return p.group end
     function p.getName() return p.name end
     function p.getIdentifier() return p.identifier end
-    function p.getCoords() return { x = id * 10, y = 2, z = 3 } end
+    function p.getCoords() return p.coords or { x = id * 10, y = 2, z = 3 } end
+    function p.setCoords(coords) p.coords = coords end
     function p.getJob() return { name = 'unemployed', label = 'Unemployed', grade = 0, grade_label = '0' } end
     function p.getAccounts() return { { name = 'money', money = 100 }, { name = 'bank', money = 200 } } end
     function p.getInventory() return p.inventory end
     function p.getLoadout() return p.loadout end
     function p.setGroup(group) p.group = group end
     function p.setJob(job, grade) p.job = { name = job, grade = grade } end
-    function p.showNotification() end
+    function p.showNotification(message)
+        if type(message) == 'string' and (message:match('^commanderror_') or message:match('^invalid_') or message == 'not_in_vehicle' or message:match('^Invalid ') or message:match('^A reason') or message:match('^You cannot') or message:match('^Player not found') or message:match('^Reason must')) then Test.lastError = message end
+        Test.notifications[#Test.notifications + 1] = { id = p.source, message = message }
+    end
     function p.triggerEvent(name, ...) Test.playerEvents[#Test.playerEvents + 1] = { id = p.source, name = name, data = {...} } end
     function p.addWeapon(name, ammo) p.weapon = { name = name, ammo = ammo } end
     return p
@@ -28,7 +32,7 @@ function IsDuplicityVersion() return true end
 function Wait() end
 function CreateThread() end
 function SetTimeout(ms, cb) Test.timers[#Test.timers + 1] = { ms = ms, cb = cb } end
-function ExecuteCommand() end
+function ExecuteCommand(command) Test.executed[#Test.executed + 1] = command end
 function GetPlayerIdentifiers(id)
     if id == 4 then return { 'license:explicit', 'steam:4' } end
     return { 'license:account' .. tostring(id), 'steam:' .. tostring(id) }
@@ -39,6 +43,7 @@ function GetPlayerPing() return 10 end
 function GetPlayerPed(id) return id end
 function GetEntityCoords(id) return { x = id * 10, y = 2, z = 3 } end
 function GetEntityHealth() return 200 end
+function GetEntityHeading() return 90 end
 function GetPedArmour() return 100 end
 function GetVehiclePedIsIn(ped) return Test.vehicles[ped] or 0 end
 function GetPedInVehicleSeat(vehicle) return Test.seats[vehicle] or 0 end
@@ -55,7 +60,22 @@ function GetNumResources() return 0 end
 function RegisterNetEvent() end
 function RegisterServerEvent() end
 function AddEventHandler(name, handler) Test.events[name] = Test.events[name] or {}; table.insert(Test.events[name], handler) end
-function RegisterCommand(name, handler) Test.commands[name] = handler end
+function RegisterCommand(name, handler, restricted)
+    local owner = Test.nativeOwner or GetCurrentResourceName()
+    Test.commandOwners[name] = Test.commandOwners[name] or owner
+    Test.nativeRegistrations[name] = (Test.nativeRegistrations[name] or 0) + 1
+    Test.commands[name] = handler
+    Test.commandRestrictions = Test.commandRestrictions or {}
+    Test.commandRestrictions[name] = restricted
+end
+function print(...)
+    local parts = {}
+    for index = 1, select('#', ...) do parts[index] = tostring(select(index, ...)) end
+    local message = table.concat(parts, ' ')
+    Test.prints[#Test.prints + 1] = message
+    local warning = message:match('%[%^3WARNING%^7%] (.-)%^7$')
+    if warning then Test.lastError = warning end
+end
 function TriggerEvent(name, ...) for _, handler in ipairs(Test.events[name] or {}) do handler(...) end end
 function TriggerClientEvent(name, target, ...) Test.sent[#Test.sent + 1] = { name = name, target = target, data = {...} } end
 
@@ -102,7 +122,10 @@ function ESX.RegisterCommand(name, groups, cb, allowConsole, options)
         for _, alias in ipairs(name) do ESX.RegisterCommand(alias, groups, cb, allowConsole, options) end
         return
     end
+    if Test.esxCommands[name] then Test.esxWarnings[#Test.esxWarnings + 1] = name end
     Test.esxCommands[name] = { groups = groups, callback = cb, options = options }
+    local previousOwner = Test.nativeOwner
+    Test.nativeOwner = 'es_extended'
     RegisterCommand(name, function(source, raw)
         local player = ESX.GetPlayerFromId(source) or false
         if not allowConsole and source == 0 then return end
@@ -121,11 +144,21 @@ function ESX.RegisterCommand(name, groups, cb, allowConsole, options)
         end
         cb(player, args, function(message) Test.lastError = message end)
     end, true)
+    Test.nativeOwner = previousOwner
+end
+function Test.seedFrameworkCommands(names)
+    for _, name in ipairs(names) do
+        ESX.RegisterCommand(name, 'admin', function() Test.frameworkFallback = name end, true)
+    end
 end
 function ESX.RegisterServerCallback() end
 function ESX.DoesJobExist(job, grade) return job == 'police' and grade >= 0 and grade <= 3 end
 function ESX.GetJobs() return { unemployed = { label = 'Unemployed', grades = {} }, police = { label = 'Police', grades = {} } } end
 function ESX.GetItems() return {} end
+function ESX.GetItem(name) return name == 'bread' and { name = name } end
+function ESX.GetWeapon(name) return name and (name:lower() == 'pistol' or name:lower() == 'weapon_pistol') and { name = 'WEAPON_PISTOL' } end
+function ESX.RefreshJobs() Test.refreshJobs = (Test.refreshJobs or 0) + 1 end
+ESX.Items = { bread = { name = 'bread' } }
 ESX.Math = { GroupDigits = function(n) return tostring(n) end }
 exports = setmetatable({}, { __index = function(_, name) if name == 'es_extended' then return { getSharedObject = function() return ESX end } end return {} end })
 function locale(key, ...) return key end
@@ -140,6 +173,7 @@ end
 function Test.call(name, sourceId, ...) return Test.callbacks[name](sourceId, ...) end
 function Test.reset()
     Test.queries, Test.sent, Test.drops, Test.fixtures, Test.playerEvents, Test.vehicles, Test.seats, Test.timers = {}, {}, {}, {}, {}, {}, {}, {}
+    Test.prints, Test.notifications = {}, {}
     Test.lastError = nil
 end
 function Test.fixture(pattern, result) Test.fixtures[#Test.fixtures + 1] = { pattern = pattern, result = result } end
@@ -151,5 +185,9 @@ function Test.hasQuery(pattern)
 end
 function Test.lastEvent(name, target)
     for index = #Test.sent, 1, -1 do local event = Test.sent[index]; if event.name == name and (not target or event.target == target) then return event end end
+    return nil
+end
+function Test.lastSuggestion(name, target)
+    for index = #Test.sent, 1, -1 do local event = Test.sent[index]; if event.name == 'chat:addSuggestion' and event.target == target and event.data[1] == name then return event end end
     return nil
 end

@@ -11,7 +11,13 @@
 
 1. پوشهٔ `esx_adminsystem` را داخل `resources` قرار دهید.
 2. `es_extended`، `oxmysql` و `ox_lib` را قبل از آن اجرا کنید.
-3. در `server.cfg` فقط `ensure esx_adminsystem` را اضافه کنید؛ `esx_adminmenu` را حذف یا غیرفعال کنید.
+3. در `server.cfg` فقط `ensure esx_adminsystem` را اضافه کنید؛ `esx_adminmenu` را حذف یا غیرفعال کنید. برای دسترسی رتبه‌ها و مدیریت گروه‌ها، ACEهای زیر را هم اضافه کنید (اگر نام پوشه را به `aa` تغییر داده‌اید، در ACEها هم `aa` بنویسید):
+
+```cfg
+add_ace resource.esx_adminsystem command.add_ace allow
+add_ace resource.esx_adminsystem command.add_principal allow
+add_ace resource.esx_adminsystem command.remove_principal allow
+```
 4. در بازی: `/amenu` یا `DELETE` برای پنل؛ `/amenuquick` یا `F10` برای منوی سریع.
 
 جدول‌ها و مهاجرت بن‌ها هنگام شروع ری‌سورس ساخته/به‌روز می‌شوند. قبل از ارتقا، از دیتابیس بکاپ بگیرید. برای نصب دستی، `esx_adminsystem/sql/adminmenu.sql` هم موجود است.

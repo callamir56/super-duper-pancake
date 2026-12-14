@@ -1,4 +1,4 @@
-# ESX Admin System 1.1.0
+# ESX Admin System 1.1.1
 
 این نسخه، سیستم اصلی `esx_adminsystem` و منوی `esx_adminmenu` را در یک ری‌سورس FiveM ادغام می‌کند. سیستم اصلی مبنای رتبه‌ها، دستورات و لاگ‌هاست.
 
@@ -7,14 +7,19 @@
 1. فقط پوشهٔ `esx_adminsystem` را در `resources` قرار دهید. نام پوشه را تغییر ندهید.
 2. `es_extended`، `oxmysql` و `ox_lib` را نصب و قبل از این ری‌سورس اجرا کنید.
 3. `esx_adminmenu` قدیمی را از `server.cfg` حذف کنید و نسخهٔ مستقل آن را اجرا نکنید.
-4. در `server.cfg`:
+4. در `server.cfg`، قبل از `ensure esx_adminsystem` این ACEها را اضافه کنید تا ری‌سورس بتواند دسترسی دستورات و گروه‌های رتبه را ثبت کند:
 
 ```cfg
+add_ace resource.esx_adminsystem command.add_ace allow
+add_ace resource.esx_adminsystem command.add_principal allow
+add_ace resource.esx_adminsystem command.remove_principal allow
 ensure es_extended
 ensure oxmysql
 ensure ox_lib
 ensure esx_adminsystem
 ```
+
+اگر پوشه را با نام `aa` نگه می‌دارید، در هر سه ACE و در `ensure` از `aa` استفاده کنید؛ دو نسخهٔ هم‌زمان اجرا نکنید.
 
 5. برای اسکرین‌شات اختیاری، `screencapture` یا `screenshot-basic` را قبل از این ری‌سورس اجرا کنید. نبود آن مانع شروع پنل نمی‌شود.
 6. `addDonationCar` فقط در صورت اجرای اختیاری `h-vshop` کار می‌کند؛ اگر پلاک داده نشود و `esx_vehicleshop` موجود باشد، از آن برای تولید پلاک استفاده می‌شود.
@@ -66,6 +71,12 @@ set esx_adminsystem_steam_key ""
 
 جداول قدیمی حذف نمی‌شوند. قبل از ارتقا بکاپ بگیرید. `sql/adminmenu.sql` برای نصب دستی است؛ مهاجرت جدول‌های موجود در زمان شروع انجام می‌شود.
 
+## عیب‌یابی شروع ری‌سورس
+
+- هشدار `already registered, overriding command`: این نسخه دستورات ادمین را مستقیماً در FiveM ثبت می‌کند و دیگر `ESX.RegisterCommand` را برای بازنویسی دستورات فراخوانی نمی‌کند. اگر هشدار برای همین نام‌ها هنوز دیده می‌شود، بررسی کنید که `aa` و `esx_adminsystem` یا یک اسکریپت ادمین دیگر هم‌زمان اجرا نشده باشند.
+- هشدار `html/components/*/*.css`: مسیرهای `html/components/adminpanel/index.css` و `html/components/quickmenu/index.css` اکنون صریح ثبت شده‌اند. اگر فایل‌ها در سرور موجود نیستند، کل پوشهٔ ری‌سورس را از ZIP جدید جایگزین کنید؛ فقط `fxmanifest.lua` را کپی نکنید.
+- اگر `es_extended` ری‌استارت شود، دستورات ادمین پس از شروع دوبارهٔ آن خودکار ثبت می‌شوند. اگر ادمین را برای همیشه متوقف کردید و می‌خواهید دستورات پیش‌فرض ESX برگردند، `es_extended` را هم ری‌استارت کنید.
+
 ## تست‌ها
 
-تست‌ها در پوشهٔ `tests` در ریشهٔ ریپو قرار دارند. آن‌ها syntax Lua، رتبه‌ها، دسترسی‌ها، بن/اخطار، spectate، اسکرین‌شات و یکپارچگی NUI را بررسی می‌کنند. برای اجرای واقعی FiveM/ESX و دیتابیس، سرور بازی لازم است؛ تست‌ها جایگزین تست روی سرور نیستند.
+تست‌ها در پوشهٔ `tests` در ریشهٔ ریپو قرار دارند. آن‌ها syntax Lua، رتبه‌ها، دسترسی‌ها، بن/اخطار، spectate، اسکرین‌شات، تداخل دستورات و فایل‌های NUI را بررسی می‌کنند. برای اجرای واقعی FiveM/ESX و دیتابیس، سرور بازی لازم است؛ تست‌ها جایگزین تست روی سرور نیستند.

@@ -409,7 +409,7 @@ local LOG_COLORS = {
 CurrentCommandSource = nil
 CurrentCommandName = nil
 
-ESX.DiscordLogFields = function(category, title, color, fields)
+local function adminDiscordLogFields(category, title, color, fields)
     if not Config.AdminLogging then return end
 
     local src = tonumber(CurrentCommandSource or 0) or 0
@@ -486,96 +486,195 @@ ESX.DiscordLogFields = function(category, title, color, fields)
     end
     attemptWebhook(1)
 end
+ESX.DiscordLogFields = adminDiscordLogFields
 
-local registeredGroups = {}
-
+-- Keep admin commands in this resource instead of asking ESX to override its own
+-- registry. FiveM's native registration replaces the handler without an ESX warning.
+local adminCommandDefinitions = {}
+local adminCommandOrder = {}
 local originalRegisterCommand = RegisterCommand
-RegisterCommand = function(commandName, handler, restricted)
-    if GetCurrentResourceName() ~= currentResourceName then
-        return originalRegisterCommand(commandName, handler, restricted)
+
+local function logCommand(commandName, xPlayer, args, source)
+    local ok, err = pcall(sendAdminCommandLog, commandName, xPlayer, args, source)
+    if not ok then
+        print(('[%s] Admin command log failed: %s'):format(currentResourceName, tostring(err)))
+    end
+end
+
+local function invokeCommand(commandName, source, callback, ...)
+    local previousSource, previousName = CurrentCommandSource, CurrentCommandName
+    CurrentCommandSource, CurrentCommandName = source, commandName
+    local result = table.pack(pcall(callback, ...))
+    CurrentCommandSource, CurrentCommandName = previousSource, previousName
+    if not result[1] then error(result[2], 0) end
+    return table.unpack(result, 2, result.n)
+end
+
+local function commandError(source, xPlayer, message)
+    if source == 0 then
+        print(('[^3WARNING^7] %s^7'):format(tostring(message)))
+    elseif xPlayer and type(xPlayer.showNotification) == 'function' then
+        xPlayer.showNotification(message)
+    else
+        TriggerClientEvent('esx:showNotification', source, message)
+    end
+end
+
+local function registerNativeAdminCommand(commandName, handler, restricted)
+    return originalRegisterCommand(commandName, function(source, args, raw)
+        source = tonumber(source) or 0
+        local xPlayer = source > 0 and ESX.GetPlayerFromId(source) or false
+        logCommand(commandName, xPlayer, args, source)
+        return invokeCommand(commandName, source, handler, source, args, raw)
+    end, restricted)
+end
+
+local function grantCommandAccess(commandName, groups)
+    local seen = {}
+    for _, group in ipairs(groups) do
+        local name = normalizeGroup(group)
+        local canonical = AdminSystem.ResolveGroup(name)
+        for _, entry in ipairs({ name, canonical }) do
+            if entry and entry:match('^[%w_-]+$') and not seen[entry] then
+                seen[entry] = true
+                ExecuteCommand(('add_ace group.%s command.%s allow'):format(entry, commandName))
+            end
+        end
+    end
+end
+
+local function parseCommandArguments(source, raw, options)
+    if not options then return raw, nil end
+    local specs = options.arguments or {}
+    if options.validate and #raw ~= #specs then
+        return nil, TranslateCap('commanderror_argumentmismatch', #raw, #specs)
     end
 
-    local allowed = registeredGroups[commandName]
-
-    local wrappedHandler = function(source, args, raw)
-        local isConsole = (source == 0 or source == "0")
-        local xPlayer = not isConsole and source and ESX.GetPlayerFromId(source)
-
-        if allowed and not isConsole and (not xPlayer or not hasGroupAccess(xPlayer, allowed)) then
-            if xPlayer then
-                TriggerClientEvent('esx:showNotification', source, '~r~You do not have permission to use this command.')
+    local parsed = {}
+    for index, spec in ipairs(specs) do
+        local value = raw[index]
+        local kind = spec.type
+        local err
+        if kind == 'number' then
+            local number = tonumber(value)
+            if number ~= nil then parsed[spec.name] = number
+            else err = TranslateCap('commanderror_argumentmismatch_number', index) end
+        elseif kind == 'string' then
+            if value ~= nil and tonumber(value) ~= nil then
+                err = TranslateCap('commanderror_argumentmismatch_string', index)
+            else parsed[spec.name] = value end
+        elseif kind == 'player' or kind == 'playerId' then
+            local id = value == 'me' and source or tonumber(value)
+            if id and id > 0 and id == math.floor(id) then
+                local player = ESX.GetPlayerFromId(id)
+                if player then parsed[spec.name] = kind == 'player' and player or id
+                else err = TranslateCap('commanderror_invalidplayerid') end
+            else err = TranslateCap('commanderror_argumentmismatch_number', index) end
+        elseif kind == 'item' then
+            if value ~= nil and ((ESX.Items and ESX.Items[value]) or (type(ESX.GetItem) == 'function' and ESX.GetItem(value))) then
+                parsed[spec.name] = value
+            else err = TranslateCap('commanderror_invaliditem') end
+        elseif kind == 'weapon' then
+            if value ~= nil and type(ESX.GetWeapon) == 'function' and ESX.GetWeapon(value) then
+                parsed[spec.name] = string.upper(value)
+            else err = TranslateCap('commanderror_invalidweapon') end
+        elseif kind == 'coordinate' then
+            local coord = tonumber(value)
+            if coord == nil and type(value) == 'string' then
+                local match = value:match('[-+]?%d+%.?%d*') or value:match('[-+]?%.%d+')
+                coord = tonumber(match)
             end
+            if coord ~= nil then parsed[spec.name] = coord
+            else err = TranslateCap('commanderror_argumentmismatch_number', index) end
+        elseif kind == 'merge' then
+            parsed[spec.name] = table.concat(raw, ' ', index)
+        elseif kind == 'any' then
+            parsed[spec.name] = value
+        elseif kind == nil then
+            parsed[spec.name] = value
+        end
+
+        if not err and type(spec.Validator) == 'table' and type(spec.Validator.validate) == 'function' then
+            local ok, valid = pcall(spec.Validator.validate, parsed[spec.name])
+            if not ok or valid ~= true then err = spec.Validator.err or TranslateCap('commanderror_argumentmismatch', #raw, #specs) end
+        end
+        if spec.validate == false then err = nil end
+        if err then return nil, err end
+    end
+    return parsed, nil
+end
+
+local function sendCommandSuggestion(commandName, options, target)
+    if options then
+        TriggerClientEvent('chat:addSuggestion', target, '/' .. commandName, options.help or '', options.arguments or {})
+    else
+        TriggerClientEvent('chat:removeSuggestion', target, '/' .. commandName)
+    end
+end
+
+local function registerAdminCommandName(commandName, definition)
+    grantCommandAccess(commandName, definition.groups)
+    sendCommandSuggestion(commandName, definition.options, -1)
+    return originalRegisterCommand(commandName, function(source, raw)
+        source = tonumber(source) or 0
+        local xPlayer = source > 0 and ESX.GetPlayerFromId(source) or false
+        if source == 0 and not definition.allowConsole then
+            return commandError(source, xPlayer, TranslateCap('commanderror_console'))
+        end
+        if source > 0 and (not xPlayer or not hasGroupAccess(xPlayer, definition.groups)) then
+            if xPlayer then TriggerClientEvent('esx:showNotification', source, '~r~You do not have permission to use this command.') end
             return
         end
 
-        if allowed == nil then
-            local success, err = pcall(function()
-                sendAdminCommandLog(commandName, xPlayer, args, source)
-            end)
-            if not success and err then
-                print(('[%s] Admin command log failed: %s'):format(currentResourceName, err))
-            end
-        end
-
-        if handler then
-            CurrentCommandSource, CurrentCommandName = source, commandName
-            local result = handler(source, args, raw)
-            CurrentCommandSource, CurrentCommandName = nil, nil
-            return result
-        end
-    end
-
-    local effectiveRestricted = (allowed ~= nil) and false or restricted
-    return originalRegisterCommand(commandName, wrappedHandler, effectiveRestricted)
+        local args, err = parseCommandArguments(source, raw or {}, definition.options)
+        if err then return commandError(source, xPlayer, err) end
+        logCommand(commandName, xPlayer, args, source)
+        return invokeCommand(commandName, source, definition.callback, xPlayer, args, function(message)
+            commandError(source, xPlayer, message)
+        end)
+    end, true)
 end
 
-local originalEsxRegisterCommand = ESX.RegisterCommand
-ESX.RegisterCommand = function(commands, groups, callback, allowConsole, options)
-    if GetCurrentResourceName() ~= currentResourceName then
-        return originalEsxRegisterCommand(commands, groups, callback, allowConsole, options)
-    end
-
-    local names = type(commands) == "table" and commands or { commands }
-    local allowed = type(groups) == "table" and groups or { groups }
-    for _, n in ipairs(names) do
-        registeredGroups[n] = allowed
-    end
-
-    -- Flatten aliases ourselves: ESX recursively calls ESX.RegisterCommand for a table,
-    -- which would otherwise re-enter this wrapper and log the same action twice.
-    local function register(commandName)
-        local wrappedCallback = function(xPlayer, args, showError)
-            local source = nil
-            if type(xPlayer) == "number" then
-                source = xPlayer
-            elseif xPlayer and xPlayer.source then
-                source = xPlayer.source
-            elseif xPlayer and xPlayer.getSource then
-                source = xPlayer:getSource()
-            end
-
-            local ok, err = pcall(function()
-                sendAdminCommandLog(commandName, xPlayer, args, source)
-            end)
-            if not ok and err then
-                print(('[%s] Admin command log failed: %s'):format(currentResourceName, err))
-            end
-
-            if callback then
-                CurrentCommandSource, CurrentCommandName = source, commandName
-                local success, result = pcall(callback, xPlayer, args, showError)
-                CurrentCommandSource, CurrentCommandName = nil, nil
-                if not success then error(result, 0) end
-                return result
-            end
+local function registerAdminCommand(commands, groups, callback, allowConsole, options)
+    local names = type(commands) == 'table' and commands or { commands }
+    local allowed = normalizeAllowedGroups(groups)
+    for _, name in ipairs(names) do
+        if type(name) == 'string' and name:match('^[%w_-]+$') and not adminCommandDefinitions[name] then
+            local definition = { groups = allowed, callback = callback, allowConsole = allowConsole == true, options = options }
+            adminCommandDefinitions[name] = definition
+            adminCommandOrder[#adminCommandOrder + 1] = name
+            registerAdminCommandName(name, definition)
         end
-        return originalEsxRegisterCommand(commandName, groups, wrappedCallback, allowConsole, options)
     end
-
-    local result
-    for _, name in ipairs(names) do result = register(name) end
-    return result
 end
+
+-- ESX sends its own suggestions after the server-side playerLoaded event. Send ours
+-- afterward so custom options (and removals) are not overwritten for new players.
+AddEventHandler('esx:playerLoaded', function(a, b)
+    local player = (type(b) == 'table' and b) or (type(a) == 'table' and a)
+    local source = player and player.source or (type(a) == 'number' and a)
+    if not source or source <= 0 then return end
+    SetTimeout(1000, function()
+        if not ESX.GetPlayerFromId(source) then return end
+        for _, name in ipairs(adminCommandOrder) do
+            sendCommandSuggestion(name, adminCommandDefinitions[name].options, source)
+        end
+    end)
+end)
+
+-- If ESX restarts it owns/unregisters some native commands; reclaim our handlers
+-- after its scripts register them again, without calling ESX.RegisterCommand.
+AddEventHandler('onResourceStart', function(resource)
+    if resource ~= 'es_extended' then return end
+    SetTimeout(1000, function()
+        if GetResourceState('es_extended') ~= 'started' then return end
+        ESX = exports['es_extended']:getSharedObject()
+        ESX.DiscordLogFields = adminDiscordLogFields
+        for _, name in ipairs(adminCommandOrder) do
+            registerAdminCommandName(name, adminCommandDefinitions[name])
+        end
+    end)
+end)
 
 local function getTargetPlayer(targetId)
     local target = tonumber(targetId)
@@ -745,7 +844,7 @@ function ShufflePlate(plate)
     return table.concat(shuffledPlate)
 end
 
-RegisterCommand("changeped", function(source, args)
+registerNativeAdminCommand("changeped", function(source, args)
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer or not isAllowedPlayer(xPlayer) then return end
 
@@ -764,7 +863,7 @@ RegisterCommand("changeped", function(source, args)
     notifyTargetPlayer(targetPlayer, '~y~An admin changed your ped model.')
 end, false)
 
-ESX.RegisterCommand('vanish', {'headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand('vanish', {'headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
 	TriggerClientEvent("admin:vanish", xPlayer.source)
 end, false, {
 	help = "vanish ",
@@ -772,7 +871,7 @@ end, false, {
 	arguments = {}
 })
 
-ESX.RegisterCommand("setarmor", {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand("setarmor", {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
 	local armor = sanitizeArmor(args.armor)
 	if not armor then
 		return showError('Invalid armor value')
@@ -791,7 +890,7 @@ end, false, {
 	}
 })
 
-ESX.RegisterCommand("healall", {'management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand("healall", {'management','gamemaster'}, function(xPlayer, args, showError)
     local xPlayers = ESX.GetPlayers()
 
     for i=1, #xPlayers, 1 do
@@ -801,7 +900,7 @@ ESX.RegisterCommand("healall", {'management','gamemaster'}, function(xPlayer, ar
     xPlayer.showNotification('All players have been healed.')
 end, false, {help = 'Heal all players'})
 
-ESX.RegisterCommand("heal",{'helper'}, function(xPlayer, args, showError)
+registerAdminCommand("heal",{'helper'}, function(xPlayer, args, showError)
     local targetId = tonumber(args.playerId or args[1])
 
     if not targetId then
@@ -820,7 +919,7 @@ ESX.RegisterCommand("heal",{'helper'}, function(xPlayer, args, showError)
     end
 end, false, {help = 'Heal a specific player', validate = true, arguments = {{name = 'playerId', help = 'The ID of the player to heal', type = 'number'}}})
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "car",
     {'helper'},
     function(xPlayer, args, showError)
@@ -876,7 +975,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand("removecar", {'management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand("removecar", {'management','gamemaster'}, function(xPlayer, args, showError)
 	local plate = (args.plate):upper()
 
 	local vehicles = MySQL.query.await("SELECT * FROM owned_vehicles WHERE plate = ?", { plate })
@@ -893,7 +992,7 @@ end, false, {
 	}
 })
 
-ESX.RegisterCommand(
+registerAdminCommand(
     { "setcoords", "tp" },
     {'helper'},
     function(xPlayer, args, showError)
@@ -925,7 +1024,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "setjob",
     {'management','gamemaster'},
     function(xPlayer, args, showError)
@@ -967,7 +1066,7 @@ local upgrades = Config.SpawnVehMaxUpgrades and {
     windowTint = 0,
 } or {}
 
-ESX.RegisterCommand(
+registerAdminCommand(
     { "cardel", "dv" },
     {'management','gamemaster'},
     function(xPlayer, args)
@@ -1003,7 +1102,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     { "fix", "repair" },
     {'helper'},
     function(xPlayer, args, showError)
@@ -1044,7 +1143,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "setmoney",
     {'management','gamemaster'},
     function(xPlayer, args, showError)
@@ -1074,7 +1173,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "giveaccountmoney",
      {'management','gamemaster'},
     function(xPlayer, args, showError)
@@ -1104,7 +1203,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "removeaccountmoney",
      {'management','gamemaster'},
     function(xPlayer, args, showError)
@@ -1135,7 +1234,7 @@ ESX.RegisterCommand(
 )
 
 if not Config.CustomInventory then
-    ESX.RegisterCommand(
+    registerAdminCommand(
         "giveitem",
          {'developer','management','gamemaster'},
         function(xPlayer, args)
@@ -1162,7 +1261,7 @@ if not Config.CustomInventory then
         }
     )
 
-    ESX.RegisterCommand(
+    registerAdminCommand(
         "giveammo",
         {'gamemaster'},
         function(xPlayer, args, showError)
@@ -1194,7 +1293,7 @@ if not Config.CustomInventory then
         }
     )
 
-    ESX.RegisterCommand(
+    registerAdminCommand(
         "giveweaponcomponent",
         {'senioradmin','headadmin','developer','management','gamemaster'},
         function(xPlayer, args, showError)
@@ -1237,11 +1336,11 @@ if not Config.CustomInventory then
     )
 end
 
-ESX.RegisterCommand({ "clear", "cls" }, "user", function(xPlayer)
+registerAdminCommand({ "clear", "cls" }, "user", function(xPlayer)
     xPlayer.triggerEvent("chat:clear")
 end, false, { help = TranslateCap("command_clear") })
 
-ESX.RegisterCommand({ "clearall", "clsall" }, {'senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer)
+registerAdminCommand({ "clearall", "clsall" }, {'senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer)
     TriggerClientEvent("chat:clear", -1)
     if Config.AdminLogging then
         ESX.DiscordLogFields("UserActions", "Clear Chat /clearall Triggered!", "pink", {
@@ -1251,12 +1350,12 @@ ESX.RegisterCommand({ "clearall", "clsall" }, {'senioradmin','headadmin','develo
     end
 end, true, { help = TranslateCap("command_clearall") })
 
-ESX.RegisterCommand("refreshjobs", {'developer'}, function()
+registerAdminCommand("refreshjobs", {'developer'}, function()
     ESX.RefreshJobs()
 end, true, { help = TranslateCap("command_clearall") })
 
 if not Config.CustomInventory then
-    ESX.RegisterCommand(
+    registerAdminCommand(
         "clearinventory",
     {'senioradmin','headadmin','developer','management','gamemaster'},
         function(xPlayer, args)
@@ -1284,7 +1383,7 @@ if not Config.CustomInventory then
         }
     )
 
-    ESX.RegisterCommand(
+    registerAdminCommand(
         "clearloadout",
     {'senioradmin','headadmin','developer','management','gamemaster'},
         function(xPlayer, args)
@@ -1315,7 +1414,7 @@ local function isOwnerIdentifierAllowed(src)
     return AdminSystem.IsOwnerIdentifier(GetPlayerIdentifiers(src) or {})
 end
 
-ESX.RegisterCommand('addadmin', {'founder'}, function(xPlayer, args)
+registerAdminCommand('addadmin', {'founder'}, function(xPlayer, args)
 
     local isConsole = (xPlayer == false or xPlayer == nil)
 
@@ -1392,7 +1491,7 @@ end, true, {
     }
 })
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "save",
     {'developer'},
     function(_, args)
@@ -1412,7 +1511,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand("saveall",  {'developer'}, function()
+registerAdminCommand("saveall",  {'developer'}, function()
     if ESX.SavePlayers then
         ESX.SavePlayers()
     elseif Core and Core.SavePlayers then
@@ -1425,7 +1524,7 @@ ESX.RegisterCommand("saveall",  {'developer'}, function()
     end
 end, true, { help = TranslateCap("command_saveall") })
 
-ESX.RegisterCommand("coords",{'helper'}, function(xPlayer)
+registerAdminCommand("coords",{'helper'}, function(xPlayer)
     local ped = GetPlayerPed(xPlayer.source)
     local coords = GetEntityCoords(ped, false)
     local heading = GetEntityHeading(ped)
@@ -1433,7 +1532,7 @@ ESX.RegisterCommand("coords",{'helper'}, function(xPlayer)
     print(("Coords - Vector4: ^5%s^0"):format(vector4(coords.x, coords.y, coords.z, heading)))
 end, false)
 
-ESX.RegisterCommand("tpm", {'helper'}, function(xPlayer)
+registerAdminCommand("tpm", {'helper'}, function(xPlayer)
     xPlayer.triggerEvent("esx:tpm")
     if Config.AdminLogging then
         ESX.DiscordLogFields("UserActions", "Admin Teleport /tpm Triggered!", "pink", {
@@ -1443,7 +1542,7 @@ ESX.RegisterCommand("tpm", {'helper'}, function(xPlayer)
     end
 end, false)
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "goto",
     {'helper'},
     function(xPlayer, args)
@@ -1476,7 +1575,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "bring",
     {'helper'},
     function(xPlayer, args)
@@ -1506,7 +1605,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "kill",
     {'helper'},
     function(xPlayer, args)
@@ -1529,7 +1628,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "freeze",
     {'helper'},
     function(xPlayer, args)
@@ -1552,7 +1651,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand(
+registerAdminCommand(
     "unfreeze",
     {'helper'},
     function(xPlayer, args)
@@ -1575,7 +1674,7 @@ ESX.RegisterCommand(
     }
 )
 
-ESX.RegisterCommand("noclip", {'helper'}, function(xPlayer)
+registerAdminCommand("noclip", {'helper'}, function(xPlayer)
     xPlayer.triggerEvent("esx_adminsystem:menu:toggleNoclip")
     if Config.AdminLogging then
         ESX.DiscordLogFields("UserActions", "Admin NoClip /noclip Triggered!", "pink", {
@@ -1585,7 +1684,7 @@ ESX.RegisterCommand("noclip", {'helper'}, function(xPlayer)
     end
 end, false)
 
-ESX.RegisterCommand("players", {'developer'}, function()
+registerAdminCommand("players", {'developer'}, function()
     local xPlayers = ESX.GetExtendedPlayers()
     print(("^5%s^2 online player(s)^0"):format(#xPlayers))
     for i = 1, #xPlayers do
@@ -1594,7 +1693,7 @@ ESX.RegisterCommand("players", {'developer'}, function()
     end
 end, true)
 
-ESX.RegisterCommand('kick', {'helper','seniorhelper','headhelper','admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand('kick', {'helper','seniorhelper','headhelper','admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
     local id = args.id or args[1]
     local reason = args.reason
     if type(args.input) == 'string' then
@@ -1617,14 +1716,14 @@ end, true, {help = 'Kick a player (ID and reason)', validate = false, arguments 
     {name = 'input', help = 'Player ID followed by the kick reason', type = 'merge'},
 }})
 
-RegisterCommand('az', function(source)
+registerNativeAdminCommand('az', function(source)
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer or not isAllowedPlayer(xPlayer) then return end
     xPlayer.setCoords(vector3(-418.87, 1147.57, 325.86))
     TriggerClientEvent('chatMessage', source, "^8[FLURY-Admin-Zone] ^2"..GetPlayerName(source).." ^5Shoma ^3Raftid ^9Be ^2Admin Zone")
 end)
 
-ESX.RegisterCommand('pskin', {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand('pskin', {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
     local targetPlayerId = tonumber(args.playerId)
 
     if not targetPlayerId then
@@ -1645,7 +1744,7 @@ end, true, {help = 'Open the skin menu for a player.', arguments = {
     {name = 'playerId', help = 'The ID of the target player', type = 'number'}
 }})
 
-ESX.RegisterCommand('clrinv', {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand('clrinv', {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
     local targetId = tonumber(args.playerId)
     if not targetId then
         if showError then showError('Invalid Player ID') end
@@ -1686,7 +1785,7 @@ end, true, {
     },
 })
 
-ESX.RegisterCommand('clrlo', {'management','gamemaster'}, function(xPlayer, args, showError)
+registerAdminCommand('clrlo', {'management','gamemaster'}, function(xPlayer, args, showError)
     local targetId = tonumber(args.playerId)
     if not targetId then
         if showError then showError('Invalid Player ID') end
@@ -1727,7 +1826,7 @@ end, true, {
     },
 })
 
-RegisterCommand('addcar', function(source, args)
+registerNativeAdminCommand('addcar', function(source, args)
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer then return end
 
@@ -1808,7 +1907,7 @@ RegisterCommand('addcar', function(source, args)
     })
 end)
 
-RegisterCommand("admingoto", function(source, args)
+registerNativeAdminCommand("admingoto", function(source, args)
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer then return end
 
@@ -1827,11 +1926,11 @@ RegisterCommand("admingoto", function(source, args)
 
 end, false)
 
-RegisterCommand("testgroup", function(source)
+registerNativeAdminCommand("testgroup", function(source)
     local xPlayer = ESX.GetPlayerFromId(source)
     if xPlayer then print("GROUP:", resolvePlayerGroup(xPlayer)) end
 end)
-RegisterCommand("playerinfo", function(source, args)
+registerNativeAdminCommand("playerinfo", function(source, args)
 
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer then return end
@@ -1952,7 +2051,7 @@ RegisterCommand("playerinfo", function(source, args)
 
 end, false)
 
-ESX.RegisterCommand(
+registerAdminCommand(
 "giveweapon",
 {'headadmin','developer','management','gamemaster'},
 function(xPlayer, args, showError)
