@@ -39,70 +39,29 @@ CreateThread(function()
 end)
 
 local function normalizeGroup(group)
-    if not group then return nil end
-    return string.lower(tostring(group))
+    return AdminSystem.NormalizeGroup(group)
 end
 
 local function resolvePlayerGroup(xPlayer)
     if not xPlayer then return nil end
-    if xPlayer.getGroup then
-        return normalizeGroup(xPlayer:getGroup())
-    elseif xPlayer.group then
-        return normalizeGroup(xPlayer.group)
+    if xPlayer.source then
+        local explicit = AdminSystem.GetIdentifierGroup(GetPlayerIdentifiers(xPlayer.source) or {})
+        if explicit then return explicit end
     end
-    return nil
+    if xPlayer.getGroup then return normalizeGroup(xPlayer.getGroup()) end
+    return normalizeGroup(xPlayer.group)
 end
 
-local getGroupRank
+local function getGroupRank(group)
+    return AdminSystem.GetGroupRank(group)
+end
 
 local function isAllowedPlayer(xPlayer)
-    local grp = resolvePlayerGroup(xPlayer)
-    if not grp then return false end
-    local r = getGroupRank and getGroupRank(grp)
-    return r ~= nil and r > 1
-end
-
-local GROUP_HIERARCHY = {}
-local TOP_GROUP_RANK = 1
-do
-    local order = Config.GroupHierarchy or {}
-    if #order == 0 then
-        order = { "user" }
-        for _, g in ipairs(Config.AdminGroups or {}) do
-            order[#order + 1] = tostring(g)
-        end
-    end
-    for i, g in ipairs(order) do
-        GROUP_HIERARCHY[string.lower(tostring(g))] = i
-    end
-    TOP_GROUP_RANK = #order
-end
-
-getGroupRank = function(group)
-    if not group then return nil end
-    local g = string.lower(tostring(group))
-
-    local LEGACY = {
-
-        seniorhelper  = "supporter",
-        headhelper    = "moderator",
-        senioradmin   = "headadmin",
-        developer     = "administrator",
-        management    = "manager",
-        managers      = "manager",
-        leaddeveloper = "director",
-        gamemaster    = "founder",
-        owner         = "founder",
-        coowner       = "generalmanager",
-        superadmin    = "founder",
-    }
-    return GROUP_HIERARCHY[LEGACY[g] or g]
+    return xPlayer ~= nil and AdminSystem.IsStaffGroup(resolvePlayerGroup(xPlayer))
 end
 
 local function isTopRankPlayer(xPlayer)
-    if not xPlayer then return false end
-    local r = getGroupRank(resolvePlayerGroup(xPlayer))
-    return r ~= nil and r >= TOP_GROUP_RANK
+    return xPlayer ~= nil and AdminSystem.IsTopGroup(resolvePlayerGroup(xPlayer))
 end
 
 local function normalizeAllowedGroups(allowedGroups)
@@ -128,7 +87,7 @@ local function hasGroupAccess(xPlayer, allowedGroups)
     local grp = resolvePlayerGroup(xPlayer)
     if not grp then return false end
 
-    local playerRank = getGroupRank(grp) or GROUP_HIERARCHY["user"]
+    local playerRank = getGroupRank(grp) or getGroupRank("user") or 1
     local minRank = getMinAllowedRank(allowedGroups)
 
     if minRank then
@@ -143,52 +102,45 @@ end
 
 local function getPlayerIdentifiersMap(src)
     local ids = {}
-    if not src or tonumber(src) == 0 then return ids end
+    if not src or tonumber(src) == nil or tonumber(src) <= 0 then return ids end
     for _, id in ipairs(GetPlayerIdentifiers(src) or {}) do
-        local prefix = string.match(id, "^(%a+):")
-        if prefix then
-            ids[string.lower(prefix)] = id
-        end
+        local prefix = string.match(id, '^(%w+):')
+        if prefix and prefix ~= 'ip' then ids[prefix] = id end
     end
     return ids
 end
 
 local function syncPrincipal(src, oldGroup, newGroup)
-    if not src or tonumber(src) <= 0 then return end
+    if not src or tonumber(src) == nil or tonumber(src) <= 0 then return end
     local ids = getPlayerIdentifiersMap(src)
-
-    if oldGroup then
-        local old = string.lower(tostring(oldGroup))
+    local function sync(action, group)
+        local name = AdminSystem.ResolveGroup(group)
+        if not name or not name:match('^[%w_-]+$') then return end
         for _, id in pairs(ids) do
-            ExecuteCommand(string.format("remove_principal identifier.%s group.%s", id, old))
+            if id:match('^[%w:_-]+$') then
+                ExecuteCommand(('%s_principal identifier.%s group.%s'):format(action, id, name))
+            end
         end
     end
-
-    if newGroup then
-        local new = string.lower(tostring(newGroup))
-        for _, id in pairs(ids) do
-            ExecuteCommand(string.format("add_principal identifier.%s group.%s", id, new))
-        end
-    end
+    if oldGroup then sync('remove', oldGroup) end
+    if newGroup then sync('add', newGroup) end
 end
 
 local function getDiscordIdentifiers(src)
-    local ids = GetPlayerIdentifiers(src) or {}
+    local ids = (src and tonumber(src) and tonumber(src) > 0 and GetPlayerIdentifiers(src)) or {}
 
     local steam, license, discord, hwid, ip = "N/A", "N/A", "N/A", "N/A", "N/A"
 
     for _, id in ipairs(ids) do
-        if string.sub(id, 1, 14) == "license:steam:" then
-            steam = string.sub(id, 15)
-        elseif string.sub(id, 1, 16) == "license:discord:" then
-            discord = string.sub(id, 17)
-        elseif string.sub(id, 1, 13) == "license:hwid:" then
-            hwid = string.sub(id, 14)
-        elseif string.sub(id, 1, 8) == "license:" and license == "N/A" then
-            license = id
-        elseif string.sub(id, 1, 3) == "ip:" then
-            ip = id
-        end
+        if id:match('^steam:') and steam == 'N/A' then steam = id:sub(7)
+        elseif id:match('^discord:') and discord == 'N/A' then discord = id:sub(9)
+        elseif id:match('^hwid:') and hwid == 'N/A' then hwid = id:sub(6)
+        elseif id:match('^license:steam:') and steam == 'N/A' then steam = id:sub(15)
+        elseif id:match('^license:discord:') and discord == 'N/A' then discord = id:sub(17)
+        elseif id:match('^license:hwid:') and hwid == 'N/A' then hwid = id:sub(14)
+        elseif id:match('^license:') and license == 'N/A' then license = id
+        elseif id:match('^license2:') and license == 'N/A' then license = id
+        elseif id:match('^ip:') and ip == 'N/A' then ip = id end
     end
 
     return steam, license, discord, ip, hwid
@@ -277,10 +229,11 @@ local function stringColor(s)
     return h
 end
 
-local function sendAdminCommandLog(commandName, xPlayer, args, source)
+local function sendAdminCommandLog(commandName, xPlayer, args, source, menuContext)
     if not Config.AdminLogging then return end
 
     local name = tostring(commandName or "unknown")
+    local title = menuContext and ("Menu: " .. name) or ("/" .. name)
     local src = tonumber(source or (xPlayer and xPlayer.source) or 0) or 0
     local isConsole = (src == 0)
 
@@ -327,8 +280,9 @@ local function sendAdminCommandLog(commandName, xPlayer, args, source)
 
     local targetInfo = nil
     if type(args) == "table" then
-        for _, key in ipairs({ "playerId", "target", "player", "id", "stateId" }) do
+        for _, key in ipairs({ "playerId", "target", "player", "id", "stateId", "input" }) do
             local t = args[key]
+            if key == 'input' then t = name == 'kick' and type(t) == 'string' and t:match('^(%d+)') or nil end
             local tSrc = nil
             if type(t) == "table" and t.source then
                 tSrc = tonumber(t.source)
@@ -356,8 +310,11 @@ local function sendAdminCommandLog(commandName, xPlayer, args, source)
             end
         end
     end
+    if not targetInfo and menuContext and type(args) == 'table' and args.targetName and args.targetName ~= '' then
+        targetInfo = { name = args.targetName, src = tonumber(args.target), group = 'N/A', steam = 'N/A', discord = 'N/A' }
+    end
     if targetInfo then
-        fields[#fields + 1] = {name = "🎯 Target", value = string.format("**%s** (ID: %d)", targetInfo.name, targetInfo.src), inline = true}
+        fields[#fields + 1] = {name = "🎯 Target", value = targetInfo.src and string.format("**%s** (ID: %d)", targetInfo.name, targetInfo.src) or tostring(targetInfo.name), inline = true}
         fields[#fields + 1] = {name = "🎯 Target Group", value = tostring(targetInfo.group), inline = true}
         fields[#fields + 1] = {name = "🎯 Target Steam", value = tostring(targetInfo.steam), inline = true}
         fields[#fields + 1] = {name = "🎯 Target Discord", value = tostring(targetInfo.discord), inline = true}
@@ -373,7 +330,7 @@ local function sendAdminCommandLog(commandName, xPlayer, args, source)
         argSummary = table.concat(parts, ", ")
     end
     if Config.AdminLogConsole ~= false then
-        local tgtStr = targetInfo and (string.format(" → %s (ID %d, %s, steam:%s)", targetInfo.name, targetInfo.src, targetInfo.group, targetInfo.steam)) or ""
+        local tgtStr = targetInfo and (targetInfo.src and string.format(" → %s (ID %d, %s, steam:%s)", targetInfo.name, targetInfo.src, targetInfo.group, targetInfo.steam) or (" → " .. tostring(targetInfo.name))) or ""
         print(('[esx_adminsystem] /%s by %s (ID %d, group=%s, steam=%s, discord=%s, hwid=%s)%s args: %s'):format(
             name, playerName, src, group, steam, discord, hwid, tgtStr,
             argSummary ~= "" and argSummary or "-"))
@@ -383,10 +340,10 @@ local function sendAdminCommandLog(commandName, xPlayer, args, source)
             MySQL.insert(
                 "INSERT INTO prp_admin_logs (category, title, message, admin_name, admin_rank, admin_identifier, admin_src, target_name, target_steam, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 {
-                    "adminsystem", "/" .. name, argSummary:sub(1, 2000), playerName, group,
+                    menuContext and "menu" or "adminsystem", title, argSummary:sub(1, 2000), tostring(playerName):sub(1, 64), group,
                     (steam ~= "N/A" and steam) or (license ~= "N/A" and license) or "console",
                     src,
-                    targetInfo and targetInfo.name or nil,
+                    targetInfo and tostring(targetInfo.name):sub(1, 64) or nil,
                     (targetInfo and targetInfo.steam ~= "N/A") and targetInfo.steam or nil,
                     os.date("%Y-%m-%d %H:%M:%S"),
                 })
@@ -394,20 +351,22 @@ local function sendAdminCommandLog(commandName, xPlayer, args, source)
     end
 
     local payload = {
-        content = string.format("🚨 **/%s** used by **%s**", name, playerName),
+        content = string.format("🚨 **%s** used by **%s**", title, playerName),
         username = "AdminSystem Log",
         embeds = {{
-            title = "Command: /" .. name,
-            description = string.format("**%s** (`%s`) used **/%s**", playerName, group, name),
+            title = menuContext and ("Menu: " .. name) or ("Command: /" .. name),
+            description = string.format("**%s** (`%s`) used **%s**", playerName, group, title),
             color = stringColor(name),
             fields = fields,
             footer = {text = "esx_adminsystem • " .. os.date("%Y-%m-%d %H:%M:%S")}
         }}
     }
 
-    local webhook = (Config.CommandLogs and Config.CommandLogs[name])
+    local categoryWebhook = menuContext and Config.Menu and Config.Menu.CategoryWebhooks and Config.Menu.CategoryWebhooks[menuContext.category]
+    local webhook = (categoryWebhook ~= "" and categoryWebhook)
+        or (Config.CommandLogs and Config.CommandLogs[name] ~= "" and Config.CommandLogs[name])
         or (Config.DiscordWebhook and Config.DiscordWebhook ~= '' and Config.DiscordWebhook)
-        or Config.AdminLogWebhook
+        or (Config.AdminLogWebhook ~= "" and Config.AdminLogWebhook)
     if not webhook or webhook == "" then return end
 
     local webhookCandidates = buildWebhookCandidates(webhook)
@@ -539,8 +498,8 @@ RegisterCommand = function(commandName, handler, restricted)
     local allowed = registeredGroups[commandName]
 
     local wrappedHandler = function(source, args, raw)
-        local xPlayer = source and ESX.GetPlayerFromId(source)
         local isConsole = (source == 0 or source == "0")
+        local xPlayer = not isConsole and source and ESX.GetPlayerFromId(source)
 
         if allowed and not isConsole and (not xPlayer or not hasGroupAccess(xPlayer, allowed)) then
             if xPlayer then
@@ -582,38 +541,45 @@ ESX.RegisterCommand = function(commands, groups, callback, allowConsole, options
         registeredGroups[n] = allowed
     end
 
-    local commandName = names[1]
-    local wrappedCallback = function(xPlayer, args, showError)
-        local source = nil
-        if type(xPlayer) == "number" then
-            source = xPlayer
-        elseif xPlayer and xPlayer.source then
-            source = xPlayer.source
-        elseif xPlayer and xPlayer.getSource then
-            source = xPlayer:getSource()
-        end
+    -- Flatten aliases ourselves: ESX recursively calls ESX.RegisterCommand for a table,
+    -- which would otherwise re-enter this wrapper and log the same action twice.
+    local function register(commandName)
+        local wrappedCallback = function(xPlayer, args, showError)
+            local source = nil
+            if type(xPlayer) == "number" then
+                source = xPlayer
+            elseif xPlayer and xPlayer.source then
+                source = xPlayer.source
+            elseif xPlayer and xPlayer.getSource then
+                source = xPlayer:getSource()
+            end
 
-        local ok, err = pcall(function()
-            sendAdminCommandLog(commandName, xPlayer, args, source)
-        end)
-        if not ok and err then
-            print(('[%s] Admin command log failed: %s'):format(currentResourceName, err))
-        end
+            local ok, err = pcall(function()
+                sendAdminCommandLog(commandName, xPlayer, args, source)
+            end)
+            if not ok and err then
+                print(('[%s] Admin command log failed: %s'):format(currentResourceName, err))
+            end
 
-        if callback then
-            CurrentCommandSource, CurrentCommandName = source, commandName
-            local result = callback(xPlayer, args, showError)
-            CurrentCommandSource, CurrentCommandName = nil, nil
-            return result
+            if callback then
+                CurrentCommandSource, CurrentCommandName = source, commandName
+                local success, result = pcall(callback, xPlayer, args, showError)
+                CurrentCommandSource, CurrentCommandName = nil, nil
+                if not success then error(result, 0) end
+                return result
+            end
         end
+        return originalEsxRegisterCommand(commandName, groups, wrappedCallback, allowConsole, options)
     end
 
-    return originalEsxRegisterCommand(commands, groups, wrappedCallback, allowConsole, options)
+    local result
+    for _, name in ipairs(names) do result = register(name) end
+    return result
 end
 
 local function getTargetPlayer(targetId)
     local target = tonumber(targetId)
-    if not target or target <= 0 then return nil end
+    if not target or target <= 0 or target ~= math.floor(target) then return nil end
     return ESX.GetPlayerFromId(target)
 end
 
@@ -697,6 +663,16 @@ local function updateAdminTag(src, xPlayer)
         AdminsOnline[src] = nil
     end
     TriggerClientEvent("admin:updateAdmins", -1, AdminsOnline)
+end
+
+function AdminSystem.SetPlayerGroup(src, group)
+    local player = ESX.GetPlayerFromId(src)
+    if not player or not AdminSystem.IsAllowedSetGroup(group) then return false end
+    local oldGroup = resolvePlayerGroup(player)
+    player.setGroup(group)
+    syncPrincipal(src, oldGroup, group)
+    updateAdminTag(src, player)
+    return true
 end
 
 AddEventHandler('playerDropped', function()
@@ -823,10 +799,10 @@ ESX.RegisterCommand("healall", {'management','gamemaster'}, function(xPlayer, ar
     end
 
     xPlayer.showNotification('All players have been healed.')
-end, {help = 'Heal all players'})
+end, false, {help = 'Heal all players'})
 
 ESX.RegisterCommand("heal",{'helper'}, function(xPlayer, args, showError)
-    local targetId = tonumber(args[1])
+    local targetId = tonumber(args.playerId or args[1])
 
     if not targetId then
         showError('Invalid player ID. Usage: /heal [Player ID]')
@@ -842,7 +818,7 @@ ESX.RegisterCommand("heal",{'helper'}, function(xPlayer, args, showError)
     else
         showError('Player with ID ' .. targetId .. ' not found.')
     end
-end, {help = 'Heal a specific player', params = {{name = 'playerId', help = 'The ID of the player to heal'}}})
+end, false, {help = 'Heal a specific player', validate = true, arguments = {{name = 'playerId', help = 'The ID of the player to heal', type = 'number'}}})
 
 ESX.RegisterCommand(
     "car",
@@ -861,7 +837,7 @@ ESX.RegisterCommand(
             args.car = "adder"
         end
 
-        if playerVehicle then
+        if playerVehicle and playerVehicle ~= 0 and DoesEntityExist(playerVehicle) then
             DeleteEntity(playerVehicle)
         end
 
@@ -1031,23 +1007,30 @@ ESX.RegisterCommand(
     { "fix", "repair" },
     {'helper'},
     function(xPlayer, args, showError)
-        local xTarget = args.playerId
-        local ped = GetPlayerPed(xTarget.source)
-        local pedVehicle = GetVehiclePedIsIn(ped, false)
-        if not pedVehicle or GetPedInVehicleSeat(pedVehicle, -1) ~= ped then
-            showError(TranslateCap("not_in_vehicle"))
-            return
+        local value = args.playerId or args[1]
+        local xTarget = type(value) == 'table' and value or nil
+        if not xTarget and value ~= nil then
+            if value == 'me' then xTarget = xPlayer else xTarget = getTargetPlayer(value) end
+        elseif not xTarget then
+            xTarget = xPlayer
         end
-        xTarget.triggerEvent("esx:repairPedVehicle")
-        xPlayer.showNotification(TranslateCap("command_repair_success"), true, false, 140)
-        if xPlayer.source ~= xTarget.source then
-            xTarget.showNotification(TranslateCap("command_repair_success_target"), true, false, 140)
+        if not xTarget or not xTarget.source then return showError(TranslateCap('invalid_player_id')) end
+        local ped = GetPlayerPed(xTarget.source)
+        if not ped or ped == 0 or not DoesEntityExist(ped) then return showError(TranslateCap('not_in_vehicle')) end
+        local pedVehicle = GetVehiclePedIsIn(ped, false)
+        if not pedVehicle or pedVehicle == 0 or not DoesEntityExist(pedVehicle) or GetPedInVehicleSeat(pedVehicle, -1) ~= ped then
+            return showError(TranslateCap('not_in_vehicle'))
+        end
+        if xTarget.triggerEvent then xTarget.triggerEvent('esx_admin:vehRepair') else TriggerClientEvent('esx_admin:vehRepair', xTarget.source) end
+        if xPlayer and xPlayer.showNotification then xPlayer.showNotification(TranslateCap('command_repair_success'), true, false, 140) end
+        if (not xPlayer or xPlayer.source ~= xTarget.source) and xTarget.showNotification then
+            xTarget.showNotification(TranslateCap('command_repair_success_target'), true, false, 140)
         end
         if Config.AdminLogging then
             ESX.DiscordLogFields("UserActions", "Fix Vehicle /fix Triggered!", "pink", {
                 { name = "Player", value = xPlayer and xPlayer.name or "Server Console", inline = true },
                 { name = "ID", value = xPlayer and xPlayer.source or "Unknown ID", inline = true },
-                { name = "Target", value = xTarget.name, inline = true },
+                { name = "Target", value = xTarget.name or GetPlayerName(xTarget.source) or tostring(xTarget.source), inline = true },
             })
         end
     end,
@@ -1056,7 +1039,7 @@ ESX.RegisterCommand(
         help = TranslateCap("command_repair"),
         validate = false,
         arguments = {
-            { name = "playerId", help = TranslateCap("commandgeneric_playerid"), type = "player" },
+            { name = "playerId", help = 'Optional player ID (or me); defaults to yourself', type = 'any', validate = false },
         },
     }
 )
@@ -1329,18 +1312,7 @@ if not Config.CustomInventory then
 end
 
 local function isOwnerIdentifierAllowed(src)
-    if not Config.OwnerIdentifiers or #Config.OwnerIdentifiers == 0 then
-        return true
-    end
-    local ids = getPlayerIdentifiersMap(src)
-    local set = {}
-    for _, v in ipairs(Config.OwnerIdentifiers) do
-        set[string.lower(tostring(v))] = true
-    end
-    for _, id in pairs(ids) do
-        if set[string.lower(id)] then return true end
-    end
-    return false
+    return AdminSystem.IsOwnerIdentifier(GetPlayerIdentifiers(src) or {})
 end
 
 ESX.RegisterCommand('addadmin', {'founder'}, function(xPlayer, args)
@@ -1380,30 +1352,18 @@ ESX.RegisterCommand('addadmin', {'founder'}, function(xPlayer, args)
 
     group = normalizeGroup(group)
 
-    local allowedSet = {}
-    for _, g in ipairs(Config.AllowedSetGroups or {}) do
-        allowedSet[normalizeGroup(g)] = true
-    end
-    if not allowedSet[group] then
+    if not AdminSystem.IsAllowedSetGroup(group) then
         notify(('~r~Group "%s" is not allowed to be set.'):format(tostring(group)))
         return
     end
 
-    if group == 'superadmin' then
-        notify('~r~The superadmin group cannot be assigned.')
-        return
-    end
-
-    if not isConsole and targetPlayer.source ~= xPlayer.source and isTopRankPlayer(targetPlayer) then
-        notify('~r~You cannot change the group of another top-rank staff.')
-        return
+    if not isConsole then
+        local allowed, reason = AdminSystem.CanManageGroup(resolvePlayerGroup(xPlayer), resolvePlayerGroup(targetPlayer), group, targetPlayer.source == xPlayer.source)
+        if not allowed then notify('~r~' .. tostring(reason)); return end
     end
 
     local oldGroup = resolvePlayerGroup(targetPlayer)
-    targetPlayer.setGroup(group)
-    updateAdminTag(targetPlayer.source, targetPlayer)
-
-    syncPrincipal(targetPlayer.source, oldGroup, group)
+    AdminSystem.SetPlayerGroup(targetPlayer.source, group)
 
     notify(string.format("~g~Set %s to group %s", targetPlayer.getName(), group))
 
@@ -1436,7 +1396,10 @@ ESX.RegisterCommand(
     "save",
     {'developer'},
     function(_, args)
-        Core.SavePlayer(args.playerId)
+        local target = args.playerId
+        if ESX.SavePlayer then ESX.SavePlayer(target.source)
+        elseif Core and Core.SavePlayer then Core.SavePlayer(target)
+        else exports['es_extended']:SavePlayer(target.source) end
         print(("[^2Info^0] Saved Player - ^5%s^0"):format(args.playerId.source))
     end,
     true,
@@ -1450,7 +1413,16 @@ ESX.RegisterCommand(
 )
 
 ESX.RegisterCommand("saveall",  {'developer'}, function()
-    Core.SavePlayers()
+    if ESX.SavePlayers then
+        ESX.SavePlayers()
+    elseif Core and Core.SavePlayers then
+        Core.SavePlayers()
+    else
+        for _, player in ipairs(ESX.GetPlayers()) do
+            local source = tonumber(player) or (type(player) == 'table' and player.source)
+            if source then exports['es_extended']:SavePlayer(source) end
+        end
+    end
 end, true, { help = TranslateCap("command_saveall") })
 
 ESX.RegisterCommand("coords",{'helper'}, function(xPlayer)
@@ -1604,7 +1576,7 @@ ESX.RegisterCommand(
 )
 
 ESX.RegisterCommand("noclip", {'helper'}, function(xPlayer)
-    xPlayer.triggerEvent("esx:noclip")
+    xPlayer.triggerEvent("esx_adminsystem:menu:toggleNoclip")
     if Config.AdminLogging then
         ESX.DiscordLogFields("UserActions", "Admin NoClip /noclip Triggered!", "pink", {
             { name = "Player", value = xPlayer and xPlayer.name or "Server Console", inline = true },
@@ -1622,31 +1594,27 @@ ESX.RegisterCommand("players", {'developer'}, function()
     end
 end, true)
 
-ESX.RegisterCommand('kick', {'helper','seniorhelper','headhelper','admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showEror)
-
-    local targetId = tonumber(args[1])
-    if not targetId then
-        showEror('player idi check konid')
-        return
+ESX.RegisterCommand('kick', {'helper','seniorhelper','headhelper','admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
+    local id = args.id or args[1]
+    local reason = args.reason
+    if type(args.input) == 'string' then
+        id, reason = args.input:match('^(%S+)%s+(.+)$')
+        if not id then id = args.input:match('^(%S+)') end
+    elseif type(args[1]) == 'string' and type(args[2]) == 'string' then
+        reason = table.concat(args, ' ', 2)
     end
-
-    local reason = table.concat(args, ' ', 2)
-    if reason == '' then
-        showEror('Reason vared nakardid')
-        return
-    end
-
+    local targetId = tonumber(id)
+    if not targetId or targetId <= 0 or targetId ~= math.floor(targetId) then return showError('Invalid player ID') end
+    if type(reason) ~= 'string' or reason:match('^%s*$') then return showError('A reason is required') end
+    reason = reason:match('^%s*(.-)%s*$')
+    if #reason > 500 then return showError('Reason must be 500 characters or fewer') end
     local zPlayer = ESX.GetPlayerFromId(targetId)
-    if not zPlayer then
-        showEror('Player not found')
-        return
-    end
-
-    zPlayer.kick(reason)
-    TriggerClientEvent('chatMessage', -1, ' ^6 Player : '.. zPlayer.name .. ' kick shod , ^7 reason : ' .. reason)
-end, true, {help = 'kick player', validate = false, arguments = {
-    {name = 'id', help = 'id player barai Kick', type = 'playerId'},
-    {name = 'reason', help = 'reason kick player', type = 'any'},
+    if not zPlayer then return showError('Player not found') end
+    if xPlayer and not AdminSystem.CanModerate(resolvePlayerGroup(xPlayer), resolvePlayerGroup(zPlayer)) then return showError('You cannot kick a player of equal or higher rank') end
+    if zPlayer.kick then zPlayer.kick(reason) else DropPlayer(targetId, reason) end
+    TriggerClientEvent('chatMessage', -1, ' ^6 Player : '.. (zPlayer.name or GetPlayerName(targetId) or tostring(targetId)) .. ' kick shod , ^7 reason : ' .. reason)
+end, true, {help = 'Kick a player (ID and reason)', validate = false, arguments = {
+    {name = 'input', help = 'Player ID followed by the kick reason', type = 'merge'},
 }})
 
 RegisterCommand('az', function(source)
@@ -1669,9 +1637,9 @@ ESX.RegisterCommand('pskin', {'admin','senioradmin','headadmin','developer','man
     if targetPlayer then
 
         targetPlayer.triggerEvent('esx_skin:openSaveableMenu')
-        xPlayer.showNotification('Opened the skin menu for player ID ' .. targetPlayerId)
+        if xPlayer and xPlayer.showNotification then xPlayer.showNotification('Opened the skin menu for player ID ' .. targetPlayerId) end
     else
-        xPlayer.showNotification('Player not found with ID ' .. targetPlayerId)
+        if showError then showError('Player not found with ID ' .. targetPlayerId) end
     end
 end, true, {help = 'Open the skin menu for a player.', arguments = {
     {name = 'playerId', help = 'The ID of the target player', type = 'number'}
@@ -1680,13 +1648,13 @@ end, true, {help = 'Open the skin menu for a player.', arguments = {
 ESX.RegisterCommand('clrinv', {'admin','senioradmin','headadmin','developer','management','gamemaster'}, function(xPlayer, args, showError)
     local targetId = tonumber(args.playerId)
     if not targetId then
-        if showError then xPlayer.showNotification('Invalid Player ID') end
+        if showError then showError('Invalid Player ID') end
         return
     end
 
     local target = ESX.GetPlayerFromId(targetId)
     if not target then
-        if showError then xPlayer.showNotification('Player not found') end
+        if showError then showError('Player not found') end
         return
     end
 
@@ -1698,7 +1666,7 @@ ESX.RegisterCommand('clrinv', {'admin','senioradmin','headadmin','developer','ma
     end
 
     target.showNotification('Your inventory has been cleared by an admin.')
-    if showError then xPlayer.showNotification(('Cleared inventory of player %s'):format(target.getName())) end
+    if xPlayer and xPlayer.showNotification then xPlayer.showNotification(('Cleared inventory of player %s'):format(target.getName())) end
 
     TriggerEvent('esx:playerInventoryCleared', target)
 
@@ -1721,13 +1689,13 @@ end, true, {
 ESX.RegisterCommand('clrlo', {'management','gamemaster'}, function(xPlayer, args, showError)
     local targetId = tonumber(args.playerId)
     if not targetId then
-        if showError then xPlayer.showNotification('Invalid Player ID') end
+        if showError then showError('Invalid Player ID') end
         return
     end
 
     local target = ESX.GetPlayerFromId(targetId)
     if not target then
-        if showError then xPlayer.showNotification('Player not found') end
+        if showError then showError('Player not found') end
         return
     end
 
@@ -1739,7 +1707,7 @@ ESX.RegisterCommand('clrlo', {'management','gamemaster'}, function(xPlayer, args
     end
 
     target.showNotification('Your weapons/loadout has been cleared by an admin.')
-    if showError then xPlayer.showNotification(('Cleared loadout of player %s'):format(target.getName())) end
+    if xPlayer and xPlayer.showNotification then xPlayer.showNotification(('Cleared loadout of player %s'):format(target.getName())) end
 
     TriggerEvent('esx:playerLoadoutCleared', target)
 
@@ -1816,8 +1784,12 @@ RegisterCommand('addcar', function(source, args)
     end
 
     local netId = NetworkGetNetworkIdFromEntity(vehicle)
-    local props = lib.callback.await('lunar_garage:getVehicleProperties', source, netId)
-    if not props then return end
+    if not netId or netId == 0 then return end
+    local ok, props = pcall(lib.callback.await, 'esx_adminsystem:getVehicleProperties', source, netId)
+    if not ok or type(props) ~= 'table' then
+        TriggerClientEvent('ox_lib:notify', source, { type = 'error', description = 'Could not read vehicle properties.' })
+        return
+    end
 
     MySQL.insert.await([[
         INSERT INTO owned_vehicles (owner, plate, vehicle, stored, type, job)
@@ -1857,7 +1829,7 @@ end, false)
 
 RegisterCommand("testgroup", function(source)
     local xPlayer = ESX.GetPlayerFromId(source)
-    print("GROUP:", xPlayer.getGroup())
+    if xPlayer then print("GROUP:", resolvePlayerGroup(xPlayer)) end
 end)
 RegisterCommand("playerinfo", function(source, args)
 
@@ -1877,7 +1849,7 @@ RegisterCommand("playerinfo", function(source, args)
         return
     end
 
-    local identifiers = GetPlayerIdentifiers(targetId)
+    local identifiers = GetPlayerIdentifiers(targetId) or {}
 
     local steam, license, discord, ip = "N/A","N/A","N/A","N/A"
 
@@ -1900,13 +1872,16 @@ RegisterCommand("playerinfo", function(source, args)
     local name = GetPlayerName(targetId)
     local group = target.getGroup()
 
-    local job = target.job.name
-    local jobLabel = target.job.label
-    local gradeLabel = target.job.grade_label
+    local jobData = target.getJob and target.getJob() or target.job or {}
+    local job = jobData.name or 'unemployed'
+    local jobLabel = jobData.label or job
+    local gradeLabel = jobData.grade_label or tostring(jobData.grade or 0)
 
-    local money = target.getMoney()
-    local bank = target.getAccount("bank").money
-    local black = target.getAccount("black_money").money
+    local money = target.getMoney and target.getMoney() or 0
+    local bankAccount = target.getAccount and target.getAccount("bank")
+    local blackAccount = target.getAccount and target.getAccount("black_money")
+    local bank = bankAccount and bankAccount.money or 0
+    local black = blackAccount and blackAccount.money or 0
 
     print("========== PLAYER INFO ==========")
     print("Name: "..name)
@@ -1929,15 +1904,15 @@ RegisterCommand("playerinfo", function(source, args)
     print("Bank: $"..bank)
     print("Black Money: $"..black)
 
-    MySQL.Async.fetchAll("SELECT * FROM bans WHERE identifier = @identifier", {
-        ["@identifier"] = license
+    MySQL.Async.fetchAll("SELECT * FROM admin_bans WHERE (identifier = ? OR identifier = ? OR esx_identifier = ?) AND unbanned_by IS NULL AND (expire = 0 OR expire > UNIX_TIMESTAMP()) ORDER BY id DESC", {
+        license, target.identifier, target.identifier
     }, function(bans)
 
-        if bans[1] then
+        if bans and bans[1] then
             print("------ BAN ------")
             print("Status: BANNED")
             print("Reason: "..bans[1].reason)
-            print("Expire: "..bans[1].expire)
+            print("Expire: "..tostring(bans[1].expire))
         else
             print("------ BAN ------")
             print("Status: NOT BANNED")
@@ -1945,12 +1920,12 @@ RegisterCommand("playerinfo", function(source, args)
 
     end)
 
-    MySQL.Async.fetchAll("SELECT * FROM warnings WHERE identifier = @identifier", {
-        ["@identifier"] = license
+    MySQL.Async.fetchAll("SELECT * FROM admin_warnings WHERE target_identifier = ?", {
+        target.identifier
     }, function(warns)
 
         print("------ WARNS ------")
-        print("Total Warns: "..#warns)
+        print("Total Warns: "..#(warns or {}))
 
     end)
 
@@ -1964,8 +1939,8 @@ RegisterCommand("playerinfo", function(source, args)
             print("No Vehicles")
         else
             for i=1, #vehicles do
-                local vehicle = json.decode(vehicles[i].vehicle)
-                local model = vehicle.model or "UNKNOWN"
+                local ok, vehicle = pcall(json.decode, vehicles[i].vehicle)
+                local model = ok and type(vehicle) == "table" and vehicle.model or "UNKNOWN"
 
                 print("Vehicle "..i..": "..model.." | Plate: "..vehicles[i].plate)
             end
@@ -1983,16 +1958,23 @@ ESX.RegisterCommand(
 function(xPlayer, args, showError)
 
     local targetPlayer = args.playerId
+    if type(targetPlayer) ~= 'table' then targetPlayer = getTargetPlayer(targetPlayer) end
+    if not targetPlayer then return showError(TranslateCap('invalid_player_id')) end
+    if type(args.weapon) ~= 'string' then return showError('Invalid weapon') end
     local weapon = string.lower(args.weapon)
-    local ammo = args.ammo or 250
+    local ammo = tonumber(args.ammo) or 250
+    if ammo < 0 or ammo > 10000 or ammo ~= math.floor(ammo) then return showError('Invalid ammo amount') end
+    if not weapon:match('^[%w_]+$') then return showError('Invalid weapon') end
+    if not weapon:match('^weapon_') then weapon = 'weapon_' .. weapon end
 
-    if not weapon:find("weapon_") then
-        weapon = "weapon_" .. weapon
+    local success = false
+    if GetResourceState('ox_inventory') == 'started' then
+        local ok, added = pcall(function() return exports.ox_inventory:AddItem(targetPlayer.source, weapon, 1, { ammo = ammo }) end)
+        success = ok and added
+    elseif targetPlayer.addWeapon then
+        local ok = pcall(function() targetPlayer.addWeapon(string.upper(weapon), ammo) end)
+        success = ok
     end
-
-    local success, response = exports.ox_inventory:AddItem(targetPlayer.source, weapon, 1, {
-        ammo = ammo
-    })
 
     if not success then
         return showError("Failed to give weapon")
@@ -2012,10 +1994,19 @@ end,
 true,
 {
     help = "Give weapon to player",
-    validate = true,
+    validate = false,
     arguments = {
         { name = "playerId", help = "Player ID", type = "player" },
         { name = "weapon", help = "pistol / carbinerifle / smg", type = "string" },
-        { name = "ammo", help = "Ammo", type = "number" },
+        { name = "ammo", help = "Ammo (optional, default 250)", type = "number", validate = false },
     },
 })
+
+-- The menu uses the same Discord, console and core database logging as chat commands.
+function AdminSystem.LogMenuAction(source, action, category, details, target, targetName)
+    local player = ESX.GetPlayerFromId(source)
+    if not player or not AdminSystem.IsStaffGroup(resolvePlayerGroup(player)) then return end
+    local data = { category = category, details = details, target = target, targetName = targetName }
+    local ok, err = pcall(sendAdminCommandLog, action, player, data, source, { category = category })
+    if not ok then print(('[%s] Menu log failed: %s'):format(currentResourceName, tostring(err))) end
+end

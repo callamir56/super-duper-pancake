@@ -1,36 +1,32 @@
 Framework = {}
-Framework.Name = 'unknown'
-local ESX, QBCore = nil, nil
+Framework.Name = 'esx'
+local ESX = exports['es_extended']:getSharedObject()
+local QBCore = nil
 
-CreateThread(function()
+local function detectInventory()
     if GetResourceState('ox_inventory') == 'started' then
-        Config.InventorySystem = 'ox_inventory'
+        Config.Menu.InventorySystem = 'ox_inventory'
     elseif GetResourceState('qs-inventory') == 'started' then
-        Config.InventorySystem = 'qs-inventory'
+        Config.Menu.InventorySystem = 'qs-inventory'
     elseif GetResourceState('core_inventory') == 'started' then
-        Config.InventorySystem = 'core_inventory'
-    elseif GetResourceState('qb-inventory') == 'started' or GetResourceState('qbx-inventory') == 'started' or GetResourceState('ps-inventory') == 'started' then
-        Config.InventorySystem = 'qb-inventory'
-    end
-
-    if GetResourceState('qbx_core') == 'started' then
-        Framework.Name = 'qbx'
-        print('[tr_adminmenu] ^2Framework detected: QBox (qbx_core)^7')
-    elseif GetResourceState('qb-core') == 'started' then
-        Framework.Name = 'qb'
-        QBCore = exports['qb-core']:GetCoreObject()
-        print('[tr_adminmenu] ^2Framework detected: QBCore (qb-core)^7')
-    elseif GetResourceState('es_extended') == 'started' then
-        Framework.Name = 'esx'
-        ESX = exports['es_extended']:getSharedObject()
-        print('[tr_adminmenu] ^2Framework detected: ESX (es_extended)^7')
+        Config.Menu.InventorySystem = 'core_inventory'
     else
-        print('[tr_adminmenu] ^1ERROR: No supported framework detected! (ESX, QBCore, QBox)^7')
+        Config.Menu.InventorySystem = 'esx'
     end
+end
+
+detectInventory()
+AddEventHandler('onResourceStart', function(resource)
+    if resource == 'ox_inventory' or resource == 'qs-inventory' or resource == 'core_inventory' then detectInventory() end
+end)
+AddEventHandler('onResourceStop', function(resource)
+    if resource == 'ox_inventory' or resource == 'qs-inventory' or resource == 'core_inventory' then detectInventory() end
 end)
 
 if IsDuplicityVersion() then
     function Framework.GetPlayer(source)
+        source = tonumber(source)
+        if not source or source <= 0 then return nil end
         if Framework.Name == 'esx' then
             return ESX.GetPlayerFromId(source)
         elseif Framework.Name == 'qb' then
@@ -44,7 +40,7 @@ if IsDuplicityVersion() then
     function Framework.GetIdentifier(source)
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
-            if xPlayer then return xPlayer.getIdentifier() end
+            if xPlayer then return xPlayer.identifier or (xPlayer.getIdentifier and xPlayer.getIdentifier()) end
             return nil
         else
             local Player = Framework.GetPlayer(source)
@@ -54,57 +50,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetGroup(source)
-        local identifiers = GetPlayerIdentifiers(source)
-
-        if Config.AdminIdentifiers then
-            for _, id in ipairs(identifiers) do
-                if Config.AdminIdentifiers[id] then
-                    return Config.AdminIdentifiers[id]
-                end
-            end
-        end
-
-        local aceGroups = {'god', 'owner', 'admin', 'moderator', 'mod'}
-        for _, group in ipairs(aceGroups) do
-            if IsPlayerAceAllowed(source, 'group.' .. group) then
-                if group == 'mod' then return 'moderator' end
-                return group
-            end
-        end
-
-        for _, id in ipairs(identifiers) do
-            for _, group in ipairs(aceGroups) do
-                if IsPrincipalAceAllowed('identifier.' .. id, 'group.' .. group) or IsPrincipalAceAllowed(id, 'group.' .. group) then
-                    if group == 'mod' then return 'moderator' end
-                    return group
-                end
-            end
-        end
-
-        if Config.HexPermissions then
-            for _, id in ipairs(identifiers) do
-                if Config.HexPermissions[id] then
-                    return 'admin' -- Let them open the menu, their specific perms are restricted by HasPermission later
-                end
-            end
-        end
-
-
-        if Framework.Name == 'esx' then
-            local xPlayer = ESX.GetPlayerFromId(source)
-            if xPlayer then return xPlayer.getGroup() end
-            return 'user'
-        elseif Framework.Name == 'qbx' then
-            local Player = exports.qbx_core:GetPlayer(source)
-            if Player and Player.PlayerData.group then return Player.PlayerData.group end
-            return 'user'
-        else
-            if QBCore and QBCore.Functions.HasPermission(source, 'god') then return 'god'
-            elseif QBCore and QBCore.Functions.HasPermission(source, 'admin') then return 'admin'
-            elseif QBCore and QBCore.Functions.HasPermission(source, 'mod') then return 'moderator'
-            end
-            return 'user'
-        end
+        return AdminSystem.GetPlayerGroup(source)
     end
 
     function Framework.GetCharacterName(source)
@@ -130,8 +76,10 @@ if IsDuplicityVersion() then
             if not xPlayer then return 0, 0, 0 end
             local accounts = xPlayer.getAccounts()
             local money, bank, blackMoney = 0, 0, 0
-            for _, acc in ipairs(accounts) do
-                if acc.name == 'money' then money = acc.money
+            for key, acc in pairs(accounts or {}) do
+                if type(acc) ~= 'table' then
+                    if key == 'money' then money = acc elseif key == 'bank' then bank = acc elseif key == 'black_money' then blackMoney = acc end
+                elseif acc.name == 'money' then money = acc.money
                 elseif acc.name == 'bank' then bank = acc.money
                 elseif acc.name == 'black_money' then blackMoney = acc.money
                 end
@@ -152,7 +100,8 @@ if IsDuplicityVersion() then
             local xPlayer = ESX.GetPlayerFromId(source)
             if not xPlayer then return 'unemployed', 'Unemployed', 0, '0' end
             local job = xPlayer.getJob()
-            return job.name, job.label, job.grade, job.grade_label or tostring(job.grade)
+            if not job then return 'unemployed', 'Unemployed', 0, '0' end
+            return job.name or 'unemployed', job.label or 'Unemployed', job.grade or 0, job.grade_label or tostring(job.grade or 0)
         else
             local Player = Framework.GetPlayer(source)
             if not Player then return 'unemployed', 'Unemployed', 0, '0' end
@@ -197,7 +146,10 @@ if IsDuplicityVersion() then
     function Framework.SetGroup(source, group)
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
-            if xPlayer then xPlayer.setGroup(group) end
+            if xPlayer then
+                if AdminSystem.SetPlayerGroup then return AdminSystem.SetPlayerGroup(source, group) end
+                xPlayer.setGroup(group)
+            end
         else
             local license = GetPlayerIdentifierByType(source, 'license')
             if license then
@@ -207,9 +159,9 @@ if IsDuplicityVersion() then
                     ExecuteCommand(('remove_principal identifier.license:%s qbcore.%s'):format(licenseHash, oldGroup))
                 end
                 ExecuteCommand(('add_principal identifier.license:%s qbcore.%s'):format(licenseHash, group))
-                print(('[tr_adminmenu] ^2Set group for license:%s to qbcore.%s^7'):format(licenseHash, group))
+                print(('[esx_adminsystem] ^2Set group for license:%s to qbcore.%s^7'):format(licenseHash, group))
             else
-                print('[tr_adminmenu] ^1ERROR: Could not find license identifier for source ' .. tostring(source) .. '^7')
+                print('[esx_adminsystem] ^1ERROR: Could not find license identifier for source ' .. tostring(source) .. '^7')
             end
         end
     end
@@ -295,11 +247,11 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GiveItem(source, itemName, count)
-        if Config.InventorySystem == 'ox_inventory' then
+        if Config.Menu.InventorySystem == 'ox_inventory' then
             exports.ox_inventory:AddItem(source, itemName, count)
-        elseif Config.InventorySystem == 'qs-inventory' then
+        elseif Config.Menu.InventorySystem == 'qs-inventory' then
             exports['qs-inventory']:AddItem(source, itemName, count)
-        elseif Config.InventorySystem == 'core_inventory' then
+        elseif Config.Menu.InventorySystem == 'core_inventory' then
             exports.core_inventory:addItem(source, itemName, count)
         else
             if Framework.Name == 'esx' then
@@ -313,11 +265,11 @@ if IsDuplicityVersion() then
     end
 
     function Framework.RemoveItem(source, itemName, count)
-        if Config.InventorySystem == 'ox_inventory' then
+        if Config.Menu.InventorySystem == 'ox_inventory' then
             exports.ox_inventory:RemoveItem(source, itemName, count)
-        elseif Config.InventorySystem == 'qs-inventory' then
+        elseif Config.Menu.InventorySystem == 'qs-inventory' then
             exports['qs-inventory']:RemoveItem(source, itemName, count)
-        elseif Config.InventorySystem == 'core_inventory' then
+        elseif Config.Menu.InventorySystem == 'core_inventory' then
             exports.core_inventory:removeItem(source, itemName, count)
         else
             if Framework.Name == 'esx' then
@@ -332,7 +284,7 @@ if IsDuplicityVersion() then
 
     function Framework.GetPlayerInventory(source)
         local inventory = {}
-        if Config.InventorySystem == 'ox_inventory' then
+        if Config.Menu.InventorySystem == 'ox_inventory' then
             if GetResourceState('ox_inventory') == 'started' then
                 local ok, items = pcall(function() return exports.ox_inventory:GetInventoryItems(source) end)
                 if not ok or not items then
@@ -346,7 +298,7 @@ if IsDuplicityVersion() then
                     end
                 end
             end
-        elseif Config.InventorySystem == 'qs-inventory' then
+        elseif Config.Menu.InventorySystem == 'qs-inventory' then
             local items = exports['qs-inventory']:GetInventory(source)
             if items then
                 for _, item in ipairs(items) do
@@ -359,7 +311,7 @@ if IsDuplicityVersion() then
             if Framework.Name == 'esx' then
                 local xPlayer = ESX.GetPlayerFromId(source)
                 if xPlayer then
-                    local items = xPlayer.getInventory()
+                    local items = (xPlayer.getInventory and xPlayer.getInventory()) or {}
                     for _, item in ipairs(items) do
                         if item.count and item.count > 0 then
                             table.insert(inventory, { name = item.name, label = item.label, count = item.count, slot = item.slot or 0, image = '' })
@@ -384,13 +336,13 @@ if IsDuplicityVersion() then
     end
 
     function Framework.ClearInventory(source)
-        if Config.InventorySystem == 'ox_inventory' then
+        if Config.Menu.InventorySystem == 'ox_inventory' then
             exports.ox_inventory:ClearInventory(source)
         else
             if Framework.Name == 'esx' then
                 local xPlayer = ESX.GetPlayerFromId(source)
                 if xPlayer then
-                    local items = xPlayer.getInventory()
+                    local items = (xPlayer.getInventory and xPlayer.getInventory()) or {}
                     for _, item in pairs(items) do
                         if item.count and item.count > 0 then xPlayer.removeInventoryItem(item.name, item.count) end
                     end
@@ -403,7 +355,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.ClearWeapons(source)
-        if Config.InventorySystem == 'ox_inventory' then
+        if Config.Menu.InventorySystem == 'ox_inventory' then
             local ok, inventory = pcall(function() return exports.ox_inventory:GetInventoryItems(source) end)
             if ok and inventory then
                 for _, item in pairs(inventory) do
@@ -416,11 +368,11 @@ if IsDuplicityVersion() then
             if Framework.Name == 'esx' then
                 local xPlayer = ESX.GetPlayerFromId(source)
                 if xPlayer then
-                    local loadout = xPlayer.getLoadout()
+                    local loadout = (xPlayer.getLoadout and xPlayer.getLoadout()) or {}
                     for _, weapon in ipairs(loadout) do
                         xPlayer.removeWeapon(weapon.name)
                     end
-                    local items = xPlayer.getInventory()
+                    local items = (xPlayer.getInventory and xPlayer.getInventory()) or {}
                     for _, item in pairs(items) do
                         if string.match(string.lower(item.name), "^weapon_") and item.count > 0 then
                             xPlayer.removeInventoryItem(item.name, item.count)
@@ -466,14 +418,14 @@ if IsDuplicityVersion() then
                     end
                 end
             end
-        elseif Config.InventorySystem == 'qs-inventory' then
+        elseif Config.Menu.InventorySystem == 'qs-inventory' then
             local qsItems = exports['qs-inventory']:GetItemList()
             for name, data in pairs(qsItems) do
                 addItem(name, data.label, data.description, 'nui://qs-inventory/html/img/items/' .. name .. '.png')
             end
         else
             if Framework.Name == 'esx' then
-                local esxItems = ESX.GetItems()
+                local esxItems = (ESX.GetItems and ESX.GetItems()) or {}
                 for name, label in pairs(esxItems) do
                     local lbl = type(label) == 'table' and label.label or label
                     addItem(name, lbl, '', '')
@@ -561,11 +513,22 @@ if IsDuplicityVersion() then
         if Framework.Name == 'esx' then
             local money, bank, blackMoney = 0, 0, 0
             if row.accounts then
-                local ok, accounts = pcall(json.decode, row.accounts)
-                if ok and accounts then
+                local accounts = row.accounts
+                if type(accounts) == 'string' then
+                    local ok, decoded = pcall(json.decode, accounts)
+                    if ok then accounts = decoded end
+                end
+                if type(accounts) == 'table' then
                     money = tonumber(accounts.money) or 0
                     bank = tonumber(accounts.bank) or 0
                     blackMoney = tonumber(accounts.black_money) or 0
+                    for _, account in pairs(accounts) do
+                        if type(account) == 'table' then
+                            if account.name == 'money' then money = tonumber(account.money) or money
+                            elseif account.name == 'bank' then bank = tonumber(account.money) or bank
+                            elseif account.name == 'black_money' then blackMoney = tonumber(account.money) or blackMoney end
+                        end
+                    end
                 end
             end
             return money, bank, blackMoney

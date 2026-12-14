@@ -3,11 +3,12 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TR Admin</title>
+    <title>ESX Admin System</title>
     <link rel="stylesheet" href="./index.css" />
     <link rel="stylesheet" href="./components/quickmenu/index.css" />
     <link rel="stylesheet" href="./components/adminpanel/index.css" />
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <link rel="stylesheet" href="./lib/css/fontawesome.min.css" />
+    <link rel="stylesheet" href="./lib/css/solid.min.css" />
     <script src="./lib/vue.global.prod.js"></script>
     <script src="./lib/vuex.global.prod.js"></script>
     <script src="./utils/postNui.js"></script>
@@ -106,7 +107,7 @@
                     <div class="icon red"><i class="fas fa-trash"></i></div>
                     <span>{{ t('ui_qm_dv') }}</span>
                 </div>
-                <div class="qm-action-btn" :class="{ disabled: !myPermissions.manage_vehicles }" @click="myPermissions.manage_vehicles && doAction('fix')">
+                <div class="qm-action-btn" :class="{ disabled: !myPermissions.fix_vehicle }" @click="myPermissions.fix_vehicle && doAction('fix')">
                     <div class="icon green"><i class="fas fa-wrench"></i></div>
                     <span>{{ t('ui_qm_fix') }}</span>
                 </div>
@@ -195,7 +196,7 @@
                         <div class="nav-icon"><i class="fas fa-car-side"></i></div> {{ t('ui_nav_vehicles') }}
                     </div>
                     <div class="ap-nav-section">{{ t('ui_nav_moderation') }}</div>
-                    <div class="ap-nav-item" :class="{active: tab === 'ban'}" @click="tab = 'ban'" v-if="sections.bans">
+                    <div class="ap-nav-item" :class="{active: tab === 'bans'}" @click="tab = 'bans'" v-if="sections.bans">
                         <div class="nav-icon"><i class="fas fa-ban"></i></div> {{ t('ui_nav_bans') }}
                     </div>
                     <div class="ap-nav-item" :class="{active: tab === 'spectate'}" @click="tab = 'spectate'" v-if="sections.spectate">
@@ -495,7 +496,7 @@
                                                 <div class="pp-big-tile blue" :class="{ disabled: !myPermissions.send_dm }" @click="myPermissions.send_dm && (activeActionModal = 'dm')" title="Send direct message">
                                                     <i class="fas fa-envelope"></i><span>{{ t('ui_send_dm') }}</span>
                                                 </div>
-                                                <div class="pp-big-tile cyan" :class="{ disabled: !myPermissions.spectate }" @click="myPermissions.spectate && takeScreenshot()" title="Take player screenshot">
+                                                <div class="pp-big-tile cyan" :class="{ disabled: !myPermissions.screenshot }" @click="myPermissions.screenshot && takeScreenshot()" title="Take player screenshot">
                                                     <i class="fas fa-camera"></i><span>{{ t('ui_screenshot') }}</span>
                                                 </div>
                                             </div>
@@ -835,7 +836,7 @@
                         </template>
                     </div>
                 </template>
-                <template v-if="tab === 'ban'">
+                <template v-if="tab === 'bans'">
                     <div class="ap-content-header">
                         <div><h2>{{ t('ui_ban_management') }}</h2><p>{{ bans.length }} {{ t('ui_active_bans_count') }}</p></div>
                         <input class="input-field" v-model="banSearch" :placeholder="t('ui_search_bans')" style="width:180px;" />
@@ -854,7 +855,7 @@
                                 </div>
                                 <div class="flex items-center gap-3">
                                     <span class="badge" :class="isBanActive(ban) ? 'badge-red' : 'badge-green'">
-                                        {{ ban.unbanned_by ? 'Unbanned' : (ban.expire !== 0 && ban.expire < Math.floor(Date.now()/1000) ? 'Expired' : (ban.expire === 0 ? 'Permanent' : formatExpire(ban.expire))) }}
+                                        {{ ban.unbanned_by ? 'Unbanned' : (!isBanActive(ban) ? 'Expired' : ((ban.expire == null || ban.expire === 0 || ban.expire === '0') ? 'Permanent' : formatExpire(ban.expire))) }}
                                     </span>
                                     <button class="btn-action btn-ghost" @click="unbanPlayer(ban.id)" :disabled="!isBanActive(ban)" :style="{opacity: !isBanActive(ban) ? 0.5 : 1, cursor: !isBanActive(ban) ? 'not-allowed' : 'pointer'}">{{ t('ui_unban') }}</button>
                                 </div>

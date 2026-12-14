@@ -1,160 +1,119 @@
-lib.locale()
-MySQL.ready(function()
-    MySQL.Async.execute([[
-        CREATE TABLE IF NOT EXISTS `admin_bans` (
-            `id` INT AUTO_INCREMENT PRIMARY KEY,
-            `identifier` VARCHAR(255) NOT NULL,
-            `name` VARCHAR(255) DEFAULT 'Unknown',
-            `banner` VARCHAR(255) NOT NULL,
-            `banner_name` VARCHAR(255) DEFAULT 'Console',
-            `reason` TEXT NOT NULL,
-            `expire` BIGINT NOT NULL DEFAULT 0,
-            `timestamp` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ]])
-    MySQL.Async.execute([[
-        CREATE TABLE IF NOT EXISTS `admin_logs` (
-            `id` INT AUTO_INCREMENT PRIMARY KEY,
-            `admin` VARCHAR(255) NOT NULL,
-            `admin_name` VARCHAR(255) DEFAULT 'Unknown',
-            `action` VARCHAR(100) NOT NULL,
-            `category` VARCHAR(50) NOT NULL,
-            `details` TEXT,
-            `target` VARCHAR(255) DEFAULT NULL,
-            `target_name` VARCHAR(255) DEFAULT NULL,
-            `timestamp` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ]])
-    MySQL.Async.execute([[
-        CREATE TABLE IF NOT EXISTS `admin_warnings` (
-            `id` INT AUTO_INCREMENT PRIMARY KEY,
-            `target_identifier` VARCHAR(50) NOT NULL,
-            `target_name` VARCHAR(255) DEFAULT NULL,
-            `admin_name` VARCHAR(255) DEFAULT NULL,
-            `reason` TEXT NOT NULL,
-            `timestamp` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ]])
-    MySQL.Async.execute("ALTER TABLE `admin_bans` ADD COLUMN IF NOT EXISTS `unbanned_by` VARCHAR(255) DEFAULT NULL")
-    MySQL.Async.execute("ALTER TABLE `admin_bans` ADD COLUMN IF NOT EXISTS `unban_date` BIGINT DEFAULT NULL")
-    MySQL.Async.execute([[
-        CREATE TABLE IF NOT EXISTS `admin_duty_sessions` (
-            `id` INT AUTO_INCREMENT PRIMARY KEY,
-            `identifier` VARCHAR(255) NOT NULL,
-            `admin_name` VARCHAR(255) DEFAULT 'Unknown',
-            `admin_group` VARCHAR(50) DEFAULT 'admin',
-            `start_time` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            `end_time` TIMESTAMP NULL DEFAULT NULL,
-            `duration_minutes` INT DEFAULT 0
-        )
-    ]])
-    print('[tr_adminmenu] ' .. locale('db_tables_verified'))
-end)
+lib.locale(Config.Locale)
 local function IsAdmin(source)
-    local group = Framework.GetGroup(source)
-    return Config.AdminGroups[group] == true
+    return AdminSystem.IsStaffGroup(Framework.GetGroup(source))
 end
-local function HasPermission(source, perm)
+local function HasPermission(source, permission)
+    if not IsAdmin(source) then return false end
     local group = Framework.GetGroup(source)
-    local identifiers = GetPlayerIdentifiers(source)
-    if Config.HexPermissions then
-        for _, id in ipairs(identifiers) do
-            if Config.HexPermissions[id] and Config.HexPermissions[id][perm] ~= nil then
-                return Config.HexPermissions[id][perm] == true
-            end
-        end
+    return AdminSystem.GetMenuPermissions(group, GetPlayerIdentifiers(source) or {})[permission] == true
+end
+local function validTarget(targetId)
+    local id = tonumber(targetId)
+    return id and id > 0 and Framework.GetPlayer(id) ~= nil and id or nil
+end
+local function validText(value, maxLength)
+    if type(value) ~= 'string' then return nil end
+    value = value:match('^%s*(.-)%s*$')
+    if value == '' or #value > (maxLength or 1000) then return nil end
+    return value
+end
+local function positiveAmount(value)
+    local number = tonumber(value)
+    if not number or number < 1 or number > 1000000000 or number ~= math.floor(number) then return nil end
+    return number
+end
+local function validAccount(account)
+    return account == 'money' or account == 'bank' or account == 'black_money'
+end
+local function validJob(job, grade)
+    grade = tonumber(grade)
+    if type(job) ~= 'string' or not job:match('^[%w_-]+$') or not grade or grade < 0 or grade ~= math.floor(grade) then return nil end
+    if ESX.DoesJobExist and not ESX.DoesJobExist(job, grade) then return nil end
+    return job, grade
+end
+local function validPlate(plate)
+    if type(plate) ~= 'string' then return nil end
+    plate = plate:upper():gsub('[^A-Z0-9]', '')
+    if #plate < 2 or #plate > 8 then return nil end
+    return plate
+end
+local function validModel(model)
+    if type(model) ~= 'string' or not model:match('^[%w_]+$') or #model > 64 then return nil end
+    return model:lower()
+end
+local function getBanIdentifier(source)
+    local ids = GetPlayerIdentifiers(source) or {}
+    for _, id in ipairs(ids) do if id:match('^license:') then return id end end
+    for _, id in ipairs(ids) do if id:match('^license2:') then return id end end
+    for _, id in ipairs(ids) do if id:match('^steam:') then return id end end
+    return Framework.GetIdentifier(source) or ids[1]
+end
+local function isOnlineIdentifier(identifier)
+    for _, player in pairs(Framework.GetAllPlayers()) do
+        local src = Framework.GetPlayerSource(player)
+        if Framework.GetIdentifier(src) == identifier or getBanIdentifier(src) == identifier then return true end
     end
-    if not Config.Permissions[group] then return false end
-    return Config.Permissions[group][perm] == true
+    return false
+end
+local function offlineBanIdentifier(identifier)
+    if type(identifier) ~= 'string' then return nil end
+    local char = identifier:match('^char%d+:(.+)$')
+    if char then return 'license:' .. char end
+    return identifier
+end
+local function banIsActive(ban)
+    if not ban or (ban.unbanned_by ~= nil and ban.unbanned_by ~= '') then return false end
+    local expire = ban.expire
+    if expire == nil or expire == '' or expire == 0 or expire == '0' or expire == '0000-00-00 00:00:00' then return true end
+    local number = tonumber(expire)
+    if number then
+        if number > 4102444800 then number = math.floor(number / 1000) end
+        return number > os.time()
+    end
+    return tostring(expire) > os.date('%Y-%m-%d %H:%M:%S')
+end
+local function notifyBans()
+    MySQL.Async.fetchAll('SELECT * FROM admin_bans ORDER BY id DESC', {}, function(bans)
+        for _, player in pairs(Framework.GetAllPlayers()) do
+            local src = Framework.GetPlayerSource(player)
+            if HasPermission(src, 'ban') then TriggerClientEvent('esx_adminsystem:menu:updateBans', src, bans or {}) end
+        end
+    end)
 end
 local function GetFormattedName(source)
     local steamName = GetPlayerName(source) or 'Unknown'
     local charName = Framework.GetCharacterName(source)
     return steamName .. ' (' .. charName .. ')'
 end
-local function GetTargetIdentifiersString(targetId)
-    local ids = GetPlayerIdentifiers(targetId)
-    if not ids or #ids == 0 then return '' end
-    local parts = {}
-    for _, id in ipairs(ids) do
-        if not string.find(id, '^ip:') then
-            table.insert(parts, id)
-        end
-    end
-    return table.concat(parts, ', ')
-end
-local function SendWebhook(category, adminName, action, details, targetName, adminIdentifiers, targetIdentifiers)
-    local webhookUrl = ''
-    if Webhooks and Webhooks.CategoryWebhooks and Webhooks.CategoryWebhooks[category] and Webhooks.CategoryWebhooks[category] ~= '' then
-        webhookUrl = Webhooks.CategoryWebhooks[category]
-    elseif Webhooks and Webhooks.MainWebhook and Webhooks.MainWebhook ~= '' then
-        webhookUrl = Webhooks.MainWebhook
-    end
-    if webhookUrl == '' then return end
-    local fields = {
-        { name = 'Admin', value = adminName or 'Unknown', inline = true },
-        { name = 'Action', value = action or 'Unknown', inline = true },
-        { name = 'Category', value = category or 'Unknown', inline = true },
-    }
-    if targetName and targetName ~= '' then
-        table.insert(fields, { name = 'Target', value = targetName, inline = true })
-    end
-    if details and details ~= '' then
-        table.insert(fields, { name = 'Details', value = details, inline = false })
-    end
-    if Webhooks.IncludeIdentifiers and adminIdentifiers and adminIdentifiers ~= '' then
-        table.insert(fields, { name = 'Admin Identifiers', value = '```' .. adminIdentifiers .. '```', inline = false })
-    end
-    if Webhooks.IncludeIdentifiers and targetIdentifiers and targetIdentifiers ~= '' then
-        table.insert(fields, { name = 'Target Identifiers', value = '```' .. targetIdentifiers .. '```', inline = false })
-    end
-    local embed = {
-        title = (Webhooks.ServerName or 'Server') .. ' - Admin Log',
-        color = Webhooks.EmbedColor or 3447003,
-        fields = fields,
-        footer = { text = Webhooks.ServerName or 'Admin Log', icon_url = Webhooks.ServerIcon or '' },
-    }
-    if Webhooks.IncludeTimestamp then
-        embed.timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ')
-    end
-    PerformHttpRequest(webhookUrl, function(err, text, headers) end, 'POST', json.encode({
-        username = Webhooks.ServerName or 'Admin Log',
-        avatar_url = Webhooks.ServerIcon or '',
-        embeds = { embed }
-    }), { ['Content-Type'] = 'application/json' })
-end
 local function LogAction(admin, adminName, action, category, details, target, targetName, adminSource, targetSource)
-    MySQL.Async.execute('INSERT INTO admin_logs (admin, admin_name, action, category, details, target, target_name) VALUES (?, ?, ?, ?, ?, ?, ?)', {
-        admin, adminName, action, category, details, target or '', targetName or ''
-    })
-    local adminIds = ''
-    local targetIds = ''
-    if adminSource then
-        adminIds = GetTargetIdentifiersString(adminSource)
+    if not Config.AdminLogging then return end
+    if Config.AdminLogDB ~= false then
+        MySQL.Async.execute('INSERT INTO admin_logs (admin, admin_name, action, category, details, target, target_name) VALUES (?, ?, ?, ?, ?, ?, ?)', {
+            admin or 'unknown', adminName or 'Unknown', action, category, details, target or '', targetName or ''
+        })
     end
-    if targetSource then
-        targetIds = GetTargetIdentifiersString(targetSource)
-    elseif target and target ~= '' then
-        targetIds = target
+    if Config.AdminLogConsole ~= false then
+        print(('[esx_adminsystem] Menu %s by %s: %s'):format(tostring(action), tostring(adminName), tostring(details)))
     end
-    SendWebhook(category, adminName, action, details, targetName, adminIds, targetIds)
+    -- Core logging also mirrors menu entries in prp_admin_logs; do not send Discord twice.
+    if AdminSystem.LogMenuAction then AdminSystem.LogMenuAction(adminSource, action, category, details, target, targetName) end
 end
 local function SendNotification(source, type, text)
-    if Config.NotificationSystem == 'nui' then
-        TriggerClientEvent('tr_adminmenu:notification', source, type, text)
-    elseif Config.NotificationSystem == 'esx' then
+    if Config.Menu.NotificationSystem == 'nui' then
+        TriggerClientEvent('esx_adminsystem:menu:notification', source, type, text)
+    elseif Config.Menu.NotificationSystem == 'esx' then
         if Framework.Name == 'esx' then
             TriggerClientEvent('esx:showNotification', source, text)
         else
             TriggerClientEvent('QBCore:Notify', source, text, type)
         end
-    elseif Config.NotificationSystem == 'ox_lib' then
+    elseif Config.Menu.NotificationSystem == 'ox_lib' then
         TriggerClientEvent('ox_lib:notify', source, { type = type, description = text })
     end
 end
 local SteamAvatars = {}
 local function GetSteamAvatar(source, cb)
-    local identifiers = GetPlayerIdentifiers(source)
+    local identifiers = GetPlayerIdentifiers(source) or {}
     local steamid = nil
     local steamHex = nil
     for _, id in ipairs(identifiers) do
@@ -164,7 +123,7 @@ local function GetSteamAvatar(source, cb)
             break
         end
     end
-    if not steamid or not Config.SteamWebApiKey then
+    if not steamid or not Config.Menu.SteamWebApiKey or Config.Menu.SteamWebApiKey == '' then
         if cb then cb(nil) end
         return nil
     end
@@ -172,11 +131,11 @@ local function GetSteamAvatar(source, cb)
         if cb then cb(SteamAvatars[steamHex]) end
         return SteamAvatars[steamHex]
     end
-    PerformHttpRequest("http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=" .. Config.SteamWebApiKey .. "&steamids=" .. steamid, function(err, text, headers)
+    PerformHttpRequest("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=" .. Config.Menu.SteamWebApiKey .. "&steamids=" .. steamid, function(err, text, headers)
         local avatar = nil
         if err == 200 then
-            local data = json.decode(text)
-            if data and data.response and data.response.players and data.response.players[1] then
+            local ok, data = pcall(json.decode, text)
+            if ok and data and data.response and data.response.players and data.response.players[1] then
                 avatar = data.response.players[1].avatarfull
                 SteamAvatars[steamHex] = avatar
             end
@@ -185,10 +144,10 @@ local function GetSteamAvatar(source, cb)
     end, "GET", "")
     return nil
 end
-lib.callback.register('tr_adminmenu:getMyGroup', function(source)
+lib.callback.register('esx_adminsystem:menu:getMyGroup', function(source)
     return Framework.GetGroup(source)
 end)
-lib.callback.register('tr_adminmenu:getPlayers', function(source)
+lib.callback.register('esx_adminsystem:menu:getPlayers', function(source)
     if not IsAdmin(source) then return {} end
     local players = Framework.GetAllPlayers()
     local list = {}
@@ -199,7 +158,7 @@ lib.callback.register('tr_adminmenu:getPlayers', function(source)
         local money, bank = Framework.GetPlayerMoney(src)
         local jobName = Framework.GetPlayerJob(src)
         local job2Name = nil
-        if Config.PlayerInfoFields.job2 then
+        if Config.Menu.PlayerInfoFields.job2 then
             job2Name = Framework.GetPlayerJob2(src)
         end
         table.insert(list, {
@@ -219,11 +178,13 @@ lib.callback.register('tr_adminmenu:getPlayers', function(source)
     table.sort(list, function(a, b) return a.id < b.id end)
     return list
 end)
-lib.callback.register('tr_adminmenu:getPlayerData', function(source, targetId)
+lib.callback.register('esx_adminsystem:menu:getPlayerData', function(source, targetId)
     if not IsAdmin(source) then return nil end
+    targetId = validTarget(targetId)
+    if not targetId then return nil end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return nil end
-    local rawIdentifiers = GetPlayerIdentifiers(targetId)
+    local rawIdentifiers = GetPlayerIdentifiers(targetId) or {}
     local identifiers = {}
     local canViewIp = HasPermission(source, 'view_ip')
     for _, id in ipairs(rawIdentifiers) do
@@ -239,17 +200,17 @@ lib.callback.register('tr_adminmenu:getPlayerData', function(source, targetId)
         inVehicle = (GetVehiclePedIsIn(ped, false) ~= 0)
     end
     local job2Name, job2Label, job2Grade, job2GradeLabel = nil, nil, nil, nil
-    if Config.PlayerInfoFields.job2 then
+    if Config.Menu.PlayerInfoFields.job2 then
         job2Name, job2Label, job2Grade, job2GradeLabel = Framework.GetPlayerJob2(targetId)
     end
     local identifier = Framework.GetIdentifier(targetId)
-    local uuid = Config.GetPlayerUUID(targetId)
+    local uuid = Config.Menu.GetPlayerUUID and Config.Menu.GetPlayerUUID(targetId)
     local phoneNumber = 'N/A'
     local vehiclesCount = 0
     local tasks = 0
     local resultData = nil
-    local phoneEnabled = Config.PlayerInfoFields.phone and Config.PhoneNumberTable and Config.PhoneNumberTable ~= '' and Config.PhoneNumberColumn and Config.PhoneNumberColumn ~= ''
-    local vehiclesEnabled = Config.PlayerInfoFields.vehiclesOwned
+    local phoneEnabled = Config.Menu.PlayerInfoFields.phone and Config.Menu.PhoneNumberTable and Config.Menu.PhoneNumberTable ~= '' and Config.Menu.PhoneNumberColumn and Config.Menu.PhoneNumberColumn ~= ''
+    local vehiclesEnabled = Config.Menu.PlayerInfoFields.vehiclesOwned
     if phoneEnabled then tasks = tasks + 1 end
     if vehiclesEnabled then tasks = tasks + 1 end
     local function finishData()
@@ -280,13 +241,13 @@ lib.callback.register('tr_adminmenu:getPlayerData', function(source, targetId)
                 inVehicle = inVehicle,
                 phoneNumber = phoneNumber,
                 vehiclesCount = vehiclesCount,
-                playerInfoFields = Config.PlayerInfoFields,
+                playerInfoFields = Config.Menu.PlayerInfoFields,
             }
         end
     end
     if phoneEnabled then
-        local phoneCol = Config.PhoneNumberColumn
-        local phoneTable = Config.PhoneNumberTable
+        local phoneCol = Config.Menu.PhoneNumberColumn
+        local phoneTable = Config.Menu.PhoneNumberTable
         MySQL.Async.fetchAll('SELECT ' .. phoneCol .. ' FROM ' .. phoneTable .. ' WHERE ' .. Framework.GetIdentifierColumn() .. ' = ?', {identifier}, function(result)
             if result and result[1] and result[1][phoneCol] then
                 phoneNumber = result[1][phoneCol]
@@ -308,27 +269,13 @@ lib.callback.register('tr_adminmenu:getPlayerData', function(source, targetId)
     while resultData == nil do Wait(50) end
     return resultData
 end)
-lib.callback.register('tr_adminmenu:getMyPermissions', function(source)
-    local group = Framework.GetGroup(source)
-    local perms = {}
-    if Config.Permissions[group] then
-        for k, v in pairs(Config.Permissions[group]) do
-            perms[k] = v
-        end
-    end
-    local identifiers = GetPlayerIdentifiers(source)
-    if Config.HexPermissions then
-        for _, id in ipairs(identifiers) do
-            if Config.HexPermissions[id] then
-                for k, v in pairs(Config.HexPermissions[id]) do
-                    perms[k] = v
-                end
-            end
-        end
-    end
-    return perms
+lib.callback.register('esx_adminsystem:menu:getMyPermissions', function(source)
+    return AdminSystem.GetMenuPermissions(Framework.GetGroup(source), GetPlayerIdentifiers(source) or {})
 end)
-lib.callback.register('tr_adminmenu:getMyAvatar', function(source)
+lib.callback.register('esx_adminsystem:menu:canExecuteClientCode', function(source)
+    return HasPermission(source, 'client_executor')
+end)
+lib.callback.register('esx_adminsystem:menu:getMyAvatar', function(source)
     if not IsAdmin(source) then return nil end
     local p = promise.new()
     GetSteamAvatar(source, function(avatar)
@@ -336,32 +283,44 @@ lib.callback.register('tr_adminmenu:getMyAvatar', function(source)
     end)
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getLogs', function(source)
-    if not IsAdmin(source) then return {} end
+lib.callback.register('esx_adminsystem:menu:getLogs', function(source)
+    if not HasPermission(source, 'view_logs') then return {} end
     local p = promise.new()
-    MySQL.Async.fetchAll('SELECT * FROM admin_logs ORDER BY id DESC LIMIT 200', {}, function(logs)
-        p:resolve(logs)
+    MySQL.Async.fetchAll('SELECT * FROM admin_logs ORDER BY id DESC LIMIT 200', {}, function(menuLogs)
+        local logs = menuLogs or {}
+        if Config.AdminLogDB == false then p:resolve(logs); return end
+        MySQL.Async.fetchAll("SELECT id, admin_name, admin_identifier, title, message, target_name, created_at FROM prp_admin_logs WHERE category = 'adminsystem' ORDER BY id DESC LIMIT 200", {}, function(commandLogs)
+            for _, row in ipairs(commandLogs or {}) do
+                local action = tostring(row.title or ''):gsub('^/', '')
+                logs[#logs + 1] = { id = 'cmd-' .. tostring(row.id), admin = row.admin_identifier, admin_name = row.admin_name,
+                    action = action, category = 'adminsystem', details = row.message, target = '', target_name = row.target_name, timestamp = row.created_at }
+            end
+            table.sort(logs, function(a, b) return tostring(a.timestamp or '') > tostring(b.timestamp or '') end)
+            while #logs > 200 do table.remove(logs) end
+            p:resolve(logs)
+        end)
     end)
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getBans', function(source)
-    if not IsAdmin(source) then return {} end
+lib.callback.register('esx_adminsystem:menu:getBans', function(source)
+    if not HasPermission(source, 'ban') then return {} end
     local p = promise.new()
     MySQL.Async.fetchAll('SELECT * FROM admin_bans ORDER BY id DESC', {}, function(bans)
-        p:resolve(bans)
+        p:resolve(bans or {})
     end)
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getOnlineAdmins', function(source)
+lib.callback.register('esx_adminsystem:menu:getOnlineAdmins', function(source)
+    if not IsAdmin(source) then return {} end
     local admins = {}
     local players = Framework.GetAllPlayers()
     for _, playerObj in pairs(players) do
         local src = Framework.GetPlayerSource(playerObj)
         local group = Framework.GetGroup(src)
-        if Config.AdminGroups[group] then
+        if AdminSystem.IsStaffGroup(group) then
             local duty = true
-            if Config.AdminDutyCheck then
-                duty = Config.AdminDutyCheck(src)
+            if Config.Menu.AdminDutyCheck then
+                duty = Config.Menu.AdminDutyCheck(src)
             end
             table.insert(admins, {
                 id = src,
@@ -374,16 +333,17 @@ lib.callback.register('tr_adminmenu:getOnlineAdmins', function(source)
     end
     return admins
 end)
-lib.callback.register('tr_adminmenu:getAvailableGroups', function(source)
-    if not IsAdmin(source) then return {} end
+lib.callback.register('esx_adminsystem:menu:getAvailableGroups', function(source)
+    if not HasPermission(source, 'set_group') and not HasPermission(source, 'offline_set_group') then return {} end
     local groups = {}
-    for group, rank in pairs(Config.GroupRanks) do
-        table.insert(groups, { label = group, name = group, rank = rank })
+    for _, group in ipairs(Config.AllowedSetGroups or {}) do
+        local rank = AdminSystem.GetGroupRank(group)
+        if rank then table.insert(groups, { label = group, name = group, rank = rank }) end
     end
     table.sort(groups, function(a, b) return a.rank < b.rank end)
     return groups
 end)
-lib.callback.register('tr_adminmenu:getAllJobs', function(source)
+lib.callback.register('esx_adminsystem:menu:getAllJobs', function(source)
     if not IsAdmin(source) then return {} end
     local jobs = {}
     local allJobs = Framework.GetAllJobs()
@@ -403,23 +363,42 @@ lib.callback.register('tr_adminmenu:getAllJobs', function(source)
     table.sort(jobs, function(a, b) return a.label < b.label end)
     return jobs
 end)
-lib.callback.register('tr_adminmenu:getCoords', function(source, targetId)
-    if not IsAdmin(source) then return nil end
+local spectateSessions = {}
+lib.callback.register('esx_adminsystem:menu:getCoords', function(source, targetId)
+    if not HasPermission(source, 'spectate') then return nil end
+    targetId = validTarget(targetId)
+    if not targetId or targetId == source then return nil end
     local coords = Framework.GetPlayerCoords(targetId)
-    if coords then
-        local bucket = GetPlayerRoutingBucket(targetId)
-        return { coords = coords, bucket = bucket }
+    if not coords then return nil end
+    local bucket = GetPlayerRoutingBucket(targetId)
+    local session = spectateSessions[source]
+    if not session then
+        session = { original = GetPlayerRoutingBucket(source) }
+        spectateSessions[source] = session
     end
-    return nil
+    session.target, session.bucket = targetId, bucket
+    return { coords = coords, bucket = bucket }
 end)
-RegisterNetEvent('tr_adminmenu:setPlayerBucket')
-AddEventHandler('tr_adminmenu:setPlayerBucket', function(bucket)
+RegisterNetEvent('esx_adminsystem:menu:setPlayerBucket')
+AddEventHandler('esx_adminsystem:menu:setPlayerBucket', function(bucket)
     local source = source
-    if not IsAdmin(source) then return end
+    local session = spectateSessions[source]
+    bucket = tonumber(bucket)
+    if not HasPermission(source, 'spectate') or not session or not bucket then return end
+    if bucket ~= session.bucket and bucket ~= session.original then return end
     SetPlayerRoutingBucket(source, bucket)
 end)
-lib.callback.register('tr_adminmenu:getMyBucket', function(source)
+lib.callback.register('esx_adminsystem:menu:getMyBucket', function(source)
+    if not HasPermission(source, 'spectate') then return nil end
     return GetPlayerRoutingBucket(source)
+end)
+RegisterNetEvent('esx_adminsystem:menu:endSpectate')
+AddEventHandler('esx_adminsystem:menu:endSpectate', function()
+    local source = source
+    local session = spectateSessions[source]
+    if not session then return end
+    SetPlayerRoutingBucket(source, session.original)
+    spectateSessions[source] = nil
 end)
 local peakPlayers = 0
 local lastPeakReset = os.time()
@@ -437,15 +416,15 @@ CreateThread(function()
         end
     end
 end)
-lib.callback.register('tr_adminmenu:checkDuty', function(source)
+lib.callback.register('esx_adminsystem:menu:checkDuty', function(source)
     if not IsAdmin(source) then return false end
-    if Config.AdminDutyCheck then
-        return Config.AdminDutyCheck(source) == true
+    if Config.Menu.AdminDutyCheck then
+        return Config.Menu.AdminDutyCheck(source) == true
     end
     return true
 end)
-RegisterNetEvent('tr_adminmenu:startDuty')
-AddEventHandler('tr_adminmenu:startDuty', function()
+RegisterNetEvent('esx_adminsystem:menu:startDuty')
+AddEventHandler('esx_adminsystem:menu:startDuty', function()
     local source = source
     if not IsAdmin(source) then return end
     if adminDutySessions[source] then return end
@@ -464,8 +443,8 @@ AddEventHandler('tr_adminmenu:startDuty', function()
         }
     end)
 end)
-RegisterNetEvent('tr_adminmenu:endDuty')
-AddEventHandler('tr_adminmenu:endDuty', function()
+RegisterNetEvent('esx_adminsystem:menu:endDuty')
+AddEventHandler('esx_adminsystem:menu:endDuty', function()
     local source = source
     local session = adminDutySessions[source]
     if not session then return end
@@ -478,6 +457,10 @@ end)
 AddEventHandler('playerDropped', function()
     local source = source
     local session = adminDutySessions[source]
+    if spectateSessions[source] then
+        SetPlayerRoutingBucket(source, spectateSessions[source].original)
+        spectateSessions[source] = nil
+    end
     if session then
         local duration = math.floor((os.time() - session.startTime) / 60)
         MySQL.Async.execute('UPDATE admin_duty_sessions SET end_time = NOW(), duration_minutes = ? WHERE id = ?', {
@@ -486,7 +469,7 @@ AddEventHandler('playerDropped', function()
         adminDutySessions[source] = nil
     end
 end)
-lib.callback.register('tr_adminmenu:getAnalytics', function(source)
+lib.callback.register('esx_adminsystem:menu:getAnalytics', function(source)
     if not IsAdmin(source) then return {} end
     local currentOnline = #GetPlayers()
     if currentOnline > peakPlayers then peakPlayers = currentOnline end
@@ -504,7 +487,7 @@ lib.callback.register('tr_adminmenu:getAnalytics', function(source)
         pending = pending - 1
         if pending == 0 then p:resolve(analytics) end
     end
-    MySQL.Async.fetchAll('SELECT COUNT(*) as total, SUM(CASE WHEN unbanned_by IS NULL AND (expire IS NULL OR expire = "0" OR expire = 0 OR (expire > 0 AND expire > UNIX_TIMESTAMP()) OR (expire > NOW())) THEN 1 ELSE 0 END) as active FROM admin_bans', {}, function(result)
+    MySQL.Async.fetchAll('SELECT COUNT(*) as total, SUM(CASE WHEN unbanned_by IS NULL AND (expire IS NULL OR expire = 0 OR expire > UNIX_TIMESTAMP()) THEN 1 ELSE 0 END) as active FROM admin_bans', {}, function(result)
         if result and result[1] then
             analytics.totalBans = result[1].total or 0
             analytics.activeBans = result[1].active or 0
@@ -551,7 +534,7 @@ lib.callback.register('tr_adminmenu:getAnalytics', function(source)
     for _, playerObj in pairs(players) do
         local src = Framework.GetPlayerSource(playerObj)
         local g = Framework.GetGroup(src)
-        if Config.AdminGroups[g] then
+        if AdminSystem.IsStaffGroup(g) then
             groups[g] = (groups[g] or 0) + 1
         end
     end
@@ -574,83 +557,78 @@ lib.callback.register('tr_adminmenu:getAnalytics', function(source)
     end)
     return Citizen.Await(p)
 end)
-RegisterNetEvent('tr_adminmenu:ban')
-AddEventHandler('tr_adminmenu:ban', function(targetId, duration, reason)
+RegisterNetEvent('esx_adminsystem:menu:ban')
+AddEventHandler('esx_adminsystem:menu:ban', function(targetId, duration, reason)
     local source = source
     if not HasPermission(source, 'ban') then return end
-    local Player = Framework.GetPlayer(targetId)
-    if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
-    local expire = nil
-    if duration > 0 then
-        expire = os.date('%Y-%m-%d %H:%M:%S', os.time() + duration)
-    end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not AdminSystem.CanModerate(Framework.GetGroup(source), Framework.GetGroup(targetId)) then return SendNotification(source, 'error', locale('cannot_manage_hierarchy')) end
+    reason = validText(reason, 500)
+    duration = tonumber(duration)
+    if not reason or not duration or duration < 0 or duration > 315360000 or duration ~= math.floor(duration) then return end
+    local expire = duration > 0 and (os.time() + duration) or 0
     local targetName = GetFormattedName(targetId)
-    local adminIdentifier = Framework.GetIdentifier(source)
+    local adminIdentifier = Framework.GetIdentifier(source) or 'unknown'
     local adminName = GetFormattedName(source)
     local tokens = {}
     for i = 0, GetNumPlayerTokens(targetId) - 1 do
-        table.insert(tokens, GetPlayerToken(targetId, i))
+        local token = GetPlayerToken(targetId, i)
+        if token then tokens[#tokens + 1] = token end
     end
-    local ip = GetPlayerEndpoint(targetId)
-    local identifiers = GetPlayerIdentifiers(targetId)
-    local identifier = identifiers[1]
-    MySQL.Async.execute('INSERT INTO admin_bans (identifier, name, banner, banner_name, reason, expire, tokens, ip, hwid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', {
-        identifier, targetName, adminIdentifier, adminName, reason, expire, json.encode(tokens), ip, tokens[1]
-    }, function()
-        DropPlayer(targetId, locale('banned_reason', reason))
-        LogAction(adminIdentifier, adminName, 'ban', 'moderation', reason, Framework.GetIdentifier(targetId), targetName, source, targetId)
+    local identifier = getBanIdentifier(targetId)
+    if not identifier then return end
+    local esxIdentifier = Framework.GetIdentifier(targetId)
+    MySQL.Async.execute('INSERT INTO admin_bans (identifier, esx_identifier, name, banner, banner_name, reason, expire, tokens, ip, hwid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', {
+        identifier, esxIdentifier, targetName, adminIdentifier, adminName, reason, expire, json.encode(tokens), GetPlayerEndpoint(targetId), tokens[1]
+    }, function(affected)
+        if not affected or affected == 0 then return end
+        LogAction(adminIdentifier, adminName, 'ban', 'moderation', reason, esxIdentifier or identifier, targetName, source, targetId)
         SendNotification(source, 'success', locale('player_banned'))
-        MySQL.Async.fetchAll('SELECT * FROM admin_bans ORDER BY id DESC', {}, function(bans)
-            local allPlayers = Framework.GetAllPlayers()
-            for _, playerObj in pairs(allPlayers) do
-                local src = Framework.GetPlayerSource(playerObj)
-                if Config.AdminGroups[Framework.GetGroup(src)] then
-                    TriggerClientEvent('tr_adminmenu:updateBans', src, bans)
-                end
-            end
-        end)
+        DropPlayer(targetId, locale('banned_reason', reason))
+        notifyBans()
     end)
 end)
-RegisterNetEvent('tr_adminmenu:unban')
-AddEventHandler('tr_adminmenu:unban', function(banId)
+RegisterNetEvent('esx_adminsystem:menu:unban')
+AddEventHandler('esx_adminsystem:menu:unban', function(banId)
     local source = source
     if not HasPermission(source, 'ban') then return end
+    banId = positiveAmount(banId)
+    if not banId then return end
     local adminName = GetFormattedName(source)
-    local nowStr = os.date('%Y-%m-%d %H:%M:%S')
-    local expiredStr = os.date('%Y-%m-%d %H:%M:%S', os.time() - 1)
-    MySQL.Async.execute('UPDATE admin_bans SET expire = ?, unbanned_by = ?, unban_date = ? WHERE id = ?', {
-        expiredStr, adminName, nowStr, banId
-    })
-    LogAction(Framework.GetIdentifier(source), adminName, 'unban', 'moderation', 'Unbanned ban ID: ' .. banId, '', '', source, nil)
-    SendNotification(source, 'success', locale('player_unbanned'))
-    MySQL.Async.fetchAll('SELECT * FROM admin_bans ORDER BY id DESC', {}, function(bans)
-        local allPlayers = Framework.GetAllPlayers()
-        for _, playerObj in pairs(allPlayers) do
-            local src = Framework.GetPlayerSource(playerObj)
-            if Config.AdminGroups[Framework.GetGroup(src)] then
-                TriggerClientEvent('tr_adminmenu:updateBans', src, bans)
-            end
-        end
+    local now = os.time()
+    MySQL.Async.execute('UPDATE admin_bans SET expire = ?, unbanned_by = ?, unban_date = ? WHERE id = ? AND unbanned_by IS NULL', {
+        now - 1, adminName, now, banId
+    }, function(affected)
+        if not affected or affected == 0 then return end
+        LogAction(Framework.GetIdentifier(source), adminName, 'unban', 'moderation', 'Unbanned ban ID: ' .. banId, '', '', source, nil)
+        SendNotification(source, 'success', locale('player_unbanned'))
+        notifyBans()
     end)
 end)
-RegisterNetEvent('tr_adminmenu:warn')
-AddEventHandler('tr_adminmenu:warn', function(targetId, reason)
+RegisterNetEvent('esx_adminsystem:menu:warn')
+AddEventHandler('esx_adminsystem:menu:warn', function(targetId, reason)
     local source = source
     if not HasPermission(source, 'warn') then return end
-    local Player = Framework.GetPlayer(targetId)
-    if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not AdminSystem.CanModerate(Framework.GetGroup(source), Framework.GetGroup(targetId)) then return SendNotification(source, 'error', locale('cannot_manage_hierarchy')) end
+    reason = validText(reason, 500)
+    if not reason then return end
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
+    local identifier = Framework.GetIdentifier(targetId)
+    if not identifier then return end
     MySQL.Async.execute('INSERT INTO admin_warnings (target_identifier, target_name, admin_name, reason) VALUES (?, ?, ?, ?)', {
-        Framework.GetIdentifier(targetId), Framework.GetCharacterName(targetId), adminName, reason
+        identifier, Framework.GetCharacterName(targetId), adminName, reason
     })
-    LogAction(Framework.GetIdentifier(source), adminName, 'warn', 'moderation', reason, Framework.GetIdentifier(targetId), targetName, source, targetId)
+    LogAction(Framework.GetIdentifier(source), adminName, 'warn', 'moderation', reason, identifier, targetName, source, targetId)
     SendNotification(source, 'success', locale('warned_player', Framework.GetCharacterName(targetId)))
-    TriggerClientEvent('tr_adminmenu:receiveWarn', targetId, reason, adminName)
+    TriggerClientEvent('esx_adminsystem:menu:receiveWarn', targetId, reason, adminName)
 end)
 AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
     local source = source
-    local identifiers = GetPlayerIdentifiers(source)
+    local identifiers = GetPlayerIdentifiers(source) or {}
     local playerTokens = {}
     for i = 0, GetNumPlayerTokens(source) - 1 do
         table.insert(playerTokens, GetPlayerToken(source, i))
@@ -659,37 +637,30 @@ AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
     GetSteamAvatar(source)
     deferrals.defer()
     Citizen.Wait(0)
-    deferrals.update(locale('deferral_init', Config.ServerName or 'Server'))
-    Citizen.Wait(1000)
-    deferrals.update(locale('deferral_checking_bans', Config.ServerName or 'Server'))
-    Citizen.Wait(1000)
-    deferrals.update(locale('deferral_verifying', Config.ServerName or 'Server'))
-    Citizen.Wait(1000)
+    deferrals.update(locale('deferral_init', Config.Menu.ServerName or 'Server'))
+    deferrals.update(locale('deferral_checking_bans', Config.Menu.ServerName or 'Server'))
     if not identifiers or #identifiers == 0 then
         deferrals.done()
         return
     end
-    MySQL.Async.fetchAll('SELECT * FROM admin_bans', {}, function(allBans)
+    AdminSystem.MenuDB.Ready(function()
+    MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE unbanned_by IS NULL', {}, function(allBans)
         local status, err = pcall(function()
-            if not allBans then allBans = {} end
+            if type(allBans) ~= 'table' then
+                deferrals.done(locale('ban_technical_error', 'Could not load bans'))
+                return
+            end
             local activeBan = nil
-            local currentTime = os.date('%Y-%m-%d %H:%M:%S')
             for _, ban in ipairs(allBans) do
-                local isActive = false
-                if not ban.unbanned_by then
-                    if not ban.expire or ban.expire == 0 then
-                        isActive = true
-                    elseif type(ban.expire) == 'number' then
-                        isActive = ban.expire > os.time()
-                    else
-                        isActive = tostring(ban.expire) > currentTime
-                    end
-                end
-                if isActive then
-                    if ban.identifier then
-                        for _, id in ipairs(identifiers) do
-                            if id == ban.identifier then activeBan = ban break end
+                if banIsActive(ban) then
+                    for _, candidate in ipairs({ ban.identifier, ban.esx_identifier }) do
+                        if candidate then
+                            local normalized = offlineBanIdentifier(candidate)
+                            for _, id in ipairs(identifiers) do
+                                if id == candidate or id == normalized then activeBan = ban break end
+                            end
                         end
+                        if activeBan then break end
                     end
                     if not activeBan and ban.tokens then
                         local ok, banTokens = pcall(json.decode, ban.tokens)
@@ -702,7 +673,7 @@ AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
                             end
                         end
                     end
-                    if not activeBan and Config.BanIP and ban.ip and playerIp then
+                    if not activeBan and Config.Menu.BanIP and ban.ip and playerIp then
                         if ban.ip == playerIp then activeBan = ban end
                     end
                     if activeBan then break end
@@ -742,7 +713,7 @@ AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
                 local banId = activeBan.id or "Unknown"
                 local bannedBy = activeBan.admin_name or activeBan.banner_name or "Console"
                 local reason = activeBan.reason or "No reason provided."
-                local serverName = Config.ServerName or 'Server'
+                local serverName = Config.Menu.ServerName or 'Server'
                 local banCard = {
                     type = "AdaptiveCard",
                     body = {
@@ -754,7 +725,7 @@ AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
                             { type = "TextBlock", text = locale('ban_card_id', tostring(banId)), color = "Light", size = "Default", spacing = "Small", weight = "Bolder", horizontalAlignment = "Center" }
                         }, style = "default", spacing = "Large" },
                         { type = "TextBlock", text = locale('ban_card_appeal'), color = "Warning", wrap = true, horizontalAlignment = "Center", size = "Small", spacing = "Large" },
-                        { type = "ActionSet", actions = { { type = "Action.OpenUrl", title = locale('ban_card_discord'), url = Config.DiscordUrl or "https://discord.gg/" } }, spacing = "Medium", horizontalAlignment = "Center" }
+                        { type = "ActionSet", actions = { { type = "Action.OpenUrl", title = locale('ban_card_discord'), url = (Config.Menu.BanAppealUrl and Config.Menu.BanAppealUrl ~= '' and Config.Menu.BanAppealUrl) or Config.Menu.DiscordUrl or "https://discord.gg/" } }, spacing = "Medium", horizontalAlignment = "Center" }
                     },
                     ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
                     version = "1.3"
@@ -769,103 +740,126 @@ AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
             deferrals.done(locale('ban_technical_error', tostring(err)))
         end
     end)
+    end)
 end)
-RegisterNetEvent('tr_adminmenu:kick')
-AddEventHandler('tr_adminmenu:kick', function(targetId, reason)
+RegisterNetEvent('esx_adminsystem:menu:kick')
+AddEventHandler('esx_adminsystem:menu:kick', function(targetId, reason)
     local source = source
     if not HasPermission(source, 'kick') then return end
-    DropPlayer(targetId, locale('kicked_reason', reason))
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    if not AdminSystem.CanModerate(Framework.GetGroup(source), Framework.GetGroup(targetId)) then return SendNotification(source, 'error', locale('cannot_manage_hierarchy')) end
+    reason = validText(reason, 500)
+    if not reason then return end
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
-    LogAction(Framework.GetIdentifier(source), adminName, 'kick', 'moderation', reason, Framework.GetIdentifier(targetId), targetName, source, nil)
+    DropPlayer(targetId, locale('kicked_reason', reason))
+    LogAction(Framework.GetIdentifier(source), adminName, 'kick', 'moderation', reason, Framework.GetIdentifier(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('player_kicked'))
 end)
-RegisterNetEvent('tr_adminmenu:goto')
-AddEventHandler('tr_adminmenu:goto', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:goto')
+AddEventHandler('esx_adminsystem:menu:goto', function(targetId)
     local source = source
     if not HasPermission(source, 'goto_player') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local coords = Framework.GetPlayerCoords(targetId)
     if not coords then return end
-    TriggerClientEvent('tr_adminmenu:teleportTo', source, coords)
+    TriggerClientEvent('esx_adminsystem:menu:teleportTo', source, coords)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'goto', 'playerstate', 'Teleported to player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('teleported_to', Framework.GetCharacterName(targetId)))
     SendNotification(targetId, 'info', locale('admin_teleported_to_you', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:bring')
-AddEventHandler('tr_adminmenu:bring', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:bring')
+AddEventHandler('esx_adminsystem:menu:bring', function(targetId)
     local source = source
     if not HasPermission(source, 'bring') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local coords = Framework.GetPlayerCoords(source)
     if not coords then return end
-    TriggerClientEvent('tr_adminmenu:teleportTo', targetId, coords)
+    TriggerClientEvent('esx_adminsystem:menu:teleportTo', targetId, coords)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'bring', 'playerstate', 'Brought player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('brought_player', Framework.GetCharacterName(targetId) or targetId))
     SendNotification(targetId, 'info', locale('you_were_brought', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:heal')
-AddEventHandler('tr_adminmenu:heal', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:heal')
+AddEventHandler('esx_adminsystem:menu:heal', function(targetId)
     local source = source
     if not HasPermission(source, 'heal') then return end
-    TriggerClientEvent('tr_adminmenu:heal', targetId)
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    TriggerClientEvent('esx_adminsystem:menu:heal', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'heal', 'playerstate', 'Healed player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('healed_player'))
     SendNotification(targetId, 'success', locale('you_were_healed', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:revive')
-AddEventHandler('tr_adminmenu:revive', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:revive')
+AddEventHandler('esx_adminsystem:menu:revive', function(targetId)
     local source = source
     if not HasPermission(source, 'revive') then return end
-    TriggerClientEvent('tr_adminmenu:revive', targetId)
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    TriggerClientEvent('esx_adminsystem:menu:revive', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'revive', 'playerstate', 'Revived player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('revived_player'))
     SendNotification(targetId, 'success', locale('you_were_revived', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:kill')
-AddEventHandler('tr_adminmenu:kill', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:kill')
+AddEventHandler('esx_adminsystem:menu:kill', function(targetId)
     local source = source
     if not HasPermission(source, 'kill') then return end
-    TriggerClientEvent('tr_adminmenu:kill', targetId)
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    TriggerClientEvent('esx_adminsystem:menu:kill', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'kill', 'playerstate', 'Killed player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('killed_player'))
     SendNotification(targetId, 'error', locale('you_were_killed', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:freeze')
-AddEventHandler('tr_adminmenu:freeze', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:freeze')
+AddEventHandler('esx_adminsystem:menu:freeze', function(targetId)
     local source = source
     if not HasPermission(source, 'freeze') then return end
-    TriggerClientEvent('tr_adminmenu:freeze', targetId)
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    TriggerClientEvent('esx_adminsystem:menu:freeze', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'freeze', 'playerstate', 'Froze player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('player_frozen'))
     SendNotification(targetId, 'error', locale('you_were_frozen', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:unfreeze')
-AddEventHandler('tr_adminmenu:unfreeze', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:unfreeze')
+AddEventHandler('esx_adminsystem:menu:unfreeze', function(targetId)
     local source = source
     if not HasPermission(source, 'freeze') then return end
-    TriggerClientEvent('tr_adminmenu:unfreeze', targetId)
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    TriggerClientEvent('esx_adminsystem:menu:unfreeze', targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'unfreeze', 'playerstate', 'Unfroze player', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('player_unfrozen'))
     SendNotification(targetId, 'success', locale('you_were_unfrozen', Framework.GetCharacterName(source)))
 end)
-RegisterNetEvent('tr_adminmenu:setJob')
-AddEventHandler('tr_adminmenu:setJob', function(targetId, job, grade)
+RegisterNetEvent('esx_adminsystem:menu:setJob')
+AddEventHandler('esx_adminsystem:menu:setJob', function(targetId, job, grade)
     local source = source
-    if not job then return SendNotification(source, 'error', locale('invalid_job')) end
     if not HasPermission(source, 'set_job') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    job, grade = validJob(job, grade or 0)
+    if not job then return SendNotification(source, 'error', locale('invalid_job')) end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
     Framework.SetJob(targetId, job, grade or 0)
@@ -874,170 +868,239 @@ AddEventHandler('tr_adminmenu:setJob', function(targetId, job, grade)
     LogAction(Framework.GetIdentifier(source), adminName, 'setjob', 'management', 'Set job to ' .. job .. ' grade ' .. (grade or 0), tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('job_updated', job))
 end)
-RegisterNetEvent('tr_adminmenu:fetchMyAvatar')
-AddEventHandler('tr_adminmenu:fetchMyAvatar', function()
+RegisterNetEvent('esx_adminsystem:menu:fetchMyAvatar')
+AddEventHandler('esx_adminsystem:menu:fetchMyAvatar', function()
     local source = source
     GetSteamAvatar(source)
 end)
-RegisterNetEvent('tr_adminmenu:setGroup')
-AddEventHandler('tr_adminmenu:setGroup', function(targetId, group)
+RegisterNetEvent('esx_adminsystem:menu:setGroup')
+AddEventHandler('esx_adminsystem:menu:setGroup', function(targetId, group)
     local source = source
     if not HasPermission(source, 'set_group') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
-    local myRank = Config.GroupRanks[Framework.GetGroup(source)] or 0
-    local targetRank = Config.GroupRanks[Framework.GetGroup(targetId)] or 0
-    local newRank = Config.GroupRanks[group] or 0
-    if targetRank >= myRank and source ~= targetId then
-        return SendNotification(source, 'error', locale('cannot_manage_hierarchy'))
-    end
-    if newRank >= myRank then
-        if newRank > myRank then return SendNotification(source, 'error', locale('cannot_promote_higher')) end
-        if newRank == myRank and source ~= targetId then return SendNotification(source, 'error', locale('cannot_promote_equal')) end
-    end
-    Framework.SetGroup(targetId, group)
+    group = AdminSystem.NormalizeGroup(group)
+    local allowed, reason = AdminSystem.CanManageGroup(Framework.GetGroup(source), Framework.GetGroup(targetId), group, source == targetId)
+    if not allowed then return SendNotification(source, 'error', locale(reason == 'invalid_group' and 'invalid_group' or reason)) end
+    if not Framework.SetGroup(targetId, group) then return SendNotification(source, 'error', locale('invalid_group')) end
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'setgroup', 'management', 'Set group to ' .. group, tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('group_updated', group))
 end)
-RegisterNetEvent('tr_adminmenu:setMoney')
-AddEventHandler('tr_adminmenu:setMoney', function(targetId, moneyType, amount)
+RegisterNetEvent('esx_adminsystem:menu:setMoney')
+AddEventHandler('esx_adminsystem:menu:setMoney', function(targetId, moneyType, amount)
     local source = source
     if not HasPermission(source, 'set_money') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
+    amount = positiveAmount(amount)
+    if not validAccount(moneyType) or not amount then return end
     Framework.AddMoney(targetId, moneyType, amount)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'givemoney', 'management', 'Gave ' .. amount .. ' ' .. moneyType, tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('money_set', amount))
 end)
-RegisterNetEvent('tr_adminmenu:removeMoney')
-AddEventHandler('tr_adminmenu:removeMoney', function(targetId, moneyType, amount)
+RegisterNetEvent('esx_adminsystem:menu:removeMoney')
+AddEventHandler('esx_adminsystem:menu:removeMoney', function(targetId, moneyType, amount)
     local source = source
     if not HasPermission(source, 'remove_money') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
+    amount = positiveAmount(amount)
+    if not validAccount(moneyType) or not amount then return end
     Framework.RemoveMoney(targetId, moneyType, amount)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'removemoney', 'management', 'Removed ' .. amount .. ' from ' .. moneyType, tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('money_removed', amount))
 end)
-RegisterNetEvent('tr_adminmenu:giveItem')
-AddEventHandler('tr_adminmenu:giveItem', function(targetId, itemName, count)
+RegisterNetEvent('esx_adminsystem:menu:giveItem')
+AddEventHandler('esx_adminsystem:menu:giveItem', function(targetId, itemName, count)
     local source = source
     if not HasPermission(source, 'give_item') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
+    count = positiveAmount(count)
+    if type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or not count then return end
     Framework.GiveItem(targetId, itemName, count)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'giveitem', 'management', 'Gave ' .. count .. 'x ' .. itemName, tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('gave_item', count, itemName))
 end)
-RegisterNetEvent('tr_adminmenu:removeItem')
-AddEventHandler('tr_adminmenu:removeItem', function(targetId, itemName, count)
+RegisterNetEvent('esx_adminsystem:menu:removeItem')
+AddEventHandler('esx_adminsystem:menu:removeItem', function(targetId, itemName, count)
     local source = source
     if not HasPermission(source, 'remove_item') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
+    count = positiveAmount(count)
+    if type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or not count then return end
     Framework.RemoveItem(targetId, itemName, count)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'removeitem', 'management', 'Removed ' .. count .. 'x ' .. itemName, tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('removed_item', count, itemName))
 end)
-RegisterNetEvent('tr_adminmenu:getPlayerInventory')
-AddEventHandler('tr_adminmenu:getPlayerInventory', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:getPlayerInventory')
+AddEventHandler('esx_adminsystem:menu:getPlayerInventory', function(targetId)
     local source = source
-    if not IsAdmin(source) then return end
-    targetId = tonumber(targetId)
+    if not HasPermission(source, 'view_inventory') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return end
     local inventory = Framework.GetPlayerInventory(targetId)
-    TriggerClientEvent('tr_adminmenu:receiveInventory', source, inventory)
+    TriggerClientEvent('esx_adminsystem:menu:receiveInventory', source, inventory)
 end)
-RegisterNetEvent('tr_adminmenu:clearInventory')
-AddEventHandler('tr_adminmenu:clearInventory', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:clearInventory')
+AddEventHandler('esx_adminsystem:menu:clearInventory', function(targetId)
     local source = source
     if not HasPermission(source, 'clear_inventory') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     Framework.ClearInventory(targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'clearinventory', 'management', 'Cleared inventory', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('inventory_cleared'))
 end)
-RegisterNetEvent('tr_adminmenu:clearWeapons')
-AddEventHandler('tr_adminmenu:clearWeapons', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:clearWeapons')
+AddEventHandler('esx_adminsystem:menu:clearWeapons', function(targetId)
     local source = source
     if not HasPermission(source, 'clear_inventory') then return end
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     Framework.ClearWeapons(targetId)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'clearweapons', 'management', 'Cleared weapons', tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('weapons_cleared'))
 end)
-RegisterNetEvent('tr_adminmenu:requestMugshot')
-AddEventHandler('tr_adminmenu:requestMugshot', function(targetId)
+RegisterNetEvent('esx_adminsystem:menu:requestMugshot')
+AddEventHandler('esx_adminsystem:menu:requestMugshot', function(targetId)
     local source = source
+    targetId = validTarget(targetId)
+    if not targetId or not IsAdmin(source) then return end
     local avatar = GetSteamAvatar(targetId)
-    TriggerClientEvent('tr_adminmenu:receiveMugshot', source, avatar)
+    TriggerClientEvent('esx_adminsystem:menu:receiveMugshot', source, avatar)
 end)
-RegisterNetEvent('tr_adminmenu:sendDM')
-AddEventHandler('tr_adminmenu:sendDM', function(targetId, message)
+local screenshotRequests = {}
+RegisterNetEvent('esx_adminsystem:menu:requestScreenshot')
+AddEventHandler('esx_adminsystem:menu:requestScreenshot', function(targetId)
+    local source = source
+    if not HasPermission(source, 'screenshot') then return end
+    targetId = validTarget(targetId)
+    if not targetId then
+        TriggerClientEvent('esx_adminsystem:menu:receiveScreenshot', source, false)
+        return
+    end
+    if GetResourceState('screencapture') ~= 'started' and GetResourceState('screenshot-basic') ~= 'started' then
+        TriggerClientEvent('esx_adminsystem:menu:receiveScreenshot', source, false)
+        return SendNotification(source, 'error', locale('screenshot_resource_missing'))
+    end
+    local request = { target = targetId, at = os.time() }
+    screenshotRequests[source] = request
+    TriggerClientEvent('esx_adminsystem:menu:captureScreenshot', targetId, source)
+    SetTimeout(30000, function()
+        if screenshotRequests[source] ~= request then return end
+        screenshotRequests[source] = nil
+        TriggerClientEvent('esx_adminsystem:menu:receiveScreenshot', source, false)
+        SendNotification(source, 'error', locale('screenshot_failed'))
+    end)
+end)
+RegisterNetEvent('esx_adminsystem:menu:returnScreenshot')
+AddEventHandler('esx_adminsystem:menu:returnScreenshot', function(requesterId, data)
+    local source = source
+    local request = screenshotRequests[requesterId]
+    if not request or request.target ~= source or os.time() - request.at > 30 then return end
+    screenshotRequests[requesterId] = nil
+    if not HasPermission(requesterId, 'screenshot') then return end
+    if type(data) == 'table' then data = data.url or data.image or data.data end
+    local mime = type(data) == 'string' and data:match('^data:image/([^;]+);base64,')
+    if type(data) ~= 'string' or #data > 2000000 or not (mime == 'png' or mime == 'jpeg' or mime == 'jpg' or mime == 'webp') then
+        TriggerClientEvent('esx_adminsystem:menu:receiveScreenshot', requesterId, false)
+        return SendNotification(requesterId, 'error', locale('screenshot_failed'))
+    end
+    TriggerClientEvent('esx_adminsystem:menu:receiveScreenshot', requesterId, data)
+    local adminName = GetFormattedName(requesterId)
+    LogAction(Framework.GetIdentifier(requesterId), adminName, 'screenshot', 'system', 'Took screenshot of player ID: ' .. source, tostring(source), GetFormattedName(source), requesterId, source)
+end)
+RegisterNetEvent('esx_adminsystem:menu:sendDM')
+AddEventHandler('esx_adminsystem:menu:sendDM', function(targetId, message)
     local source = source
     if not HasPermission(source, 'send_dm') then return end
-    TriggerClientEvent('tr_adminmenu:receiveDM', targetId, Framework.GetCharacterName(source), message)
+    targetId = validTarget(targetId)
+    if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
+    message = validText(message, 500)
+    if not message then return end
+    TriggerClientEvent('esx_adminsystem:menu:receiveDM', targetId, Framework.GetCharacterName(source), message)
     local adminName = GetFormattedName(source)
     local targetName = GetFormattedName(targetId)
     LogAction(Framework.GetIdentifier(source), adminName, 'dm', 'moderation', message, tostring(targetId), targetName, source, targetId)
     SendNotification(source, 'success', locale('dm_sent'))
 end)
-RegisterNetEvent('tr_adminmenu:staffChat')
-AddEventHandler('tr_adminmenu:staffChat', function(text)
+RegisterNetEvent('esx_adminsystem:menu:staffChat')
+AddEventHandler('esx_adminsystem:menu:staffChat', function(text)
     local source = source
     if not HasPermission(source, 'staff_chat') then return end
+    text = validText(text, 500)
+    if not text then return end
     local group = Framework.GetGroup(source)
     local msg = {
         name = GetPlayerName(source),
         group = group,
         text = text,
-        color = Config.StaffChatColors[group] or '#3B82F6',
+        color = Config.Menu.StaffChatColors[group] or Config.Menu.StaffChatColors[AdminSystem.ResolveGroup(group)] or '#3B82F6',
         time = os.date('%H:%M'),
     }
     local allPlayers = Framework.GetAllPlayers()
     for _, playerObj in pairs(allPlayers) do
         local src = Framework.GetPlayerSource(playerObj)
-        if Config.AdminGroups[Framework.GetGroup(src)] then
-            TriggerClientEvent('tr_adminmenu:staffChatMsg', src, {
+        if AdminSystem.IsStaffGroup(Framework.GetGroup(src)) then
+            TriggerClientEvent('esx_adminsystem:menu:staffChatMsg', src, {
                 name = msg.name, group = msg.group, text = msg.text,
                 color = msg.color, time = msg.time, avatar = GetSteamAvatar(source)
             })
         end
     end
 end)
-RegisterNetEvent('tr_adminmenu:dvall')
-AddEventHandler('tr_adminmenu:dvall', function()
+RegisterNetEvent('esx_adminsystem:menu:dvall')
+AddEventHandler('esx_adminsystem:menu:dvall', function()
     local source = source
     if not HasPermission(source, 'delete_all_vehicles') then return end
-    TriggerClientEvent('tr_adminmenu:deleteAllVehicles', -1)
+    TriggerClientEvent('esx_adminsystem:menu:deleteAllVehicles', -1)
     local adminName = GetFormattedName(source)
     LogAction(Framework.GetIdentifier(source), adminName, 'dvall', 'vehicle', 'Deleted all vehicles', '', '', source, nil)
     SendNotification(source, 'success', locale('all_vehicles_deleted'))
 end)
-RegisterNetEvent('tr_adminmenu:log')
-AddEventHandler('tr_adminmenu:log', function(action, category, details)
+RegisterNetEvent('esx_adminsystem:menu:log')
+AddEventHandler('esx_adminsystem:menu:log', function(action, category, details)
     local source = source
-    if IsAdmin(source) then
-        local adminName = GetFormattedName(source)
-        LogAction(Framework.GetIdentifier(source), adminName, action, category, details, '', '', source, nil)
-    end
+    if not IsAdmin(source) then return end
+    local allowed = { spawn = 'spawn_vehicle', delete = 'manage_vehicles', fix = 'fix_vehicle', spectate = 'spectate', screenshot = 'screenshot', noclip = 'noclip', execute_client = 'client_executor' }
+    if type(action) ~= 'string' or not allowed[action] or not HasPermission(source, allowed[action]) then return end
+    category = (action == 'spectate' and 'spectate') or (action == 'execute_client' and 'system') or (action == 'screenshot' and 'system') or 'vehicle'
+    if type(details) ~= 'string' or #details > 2000 then return end
+    local adminName = GetFormattedName(source)
+    LogAction(Framework.GetIdentifier(source), adminName, action, category, details, '', '', source, nil)
 end)
-lib.callback.register('tr_adminmenu:getAllItems', function(source)
+lib.callback.register('esx_adminsystem:menu:getAllItems', function(source)
+    if not IsAdmin(source) then return {} end
     return Framework.GetAllItems()
 end)
-lib.callback.register('tr_adminmenu:getVehicles', function(source)
-    if not IsAdmin(source) then return {} end
+lib.callback.register('esx_adminsystem:menu:getVehicles', function(source)
+    if not HasPermission(source, 'manage_vehicles') then return {} end
     local vehTable = Framework.GetVehiclesTable()
     local vehOwnerCol = Framework.GetVehicleOwnerColumn()
     local vehDataCol = Framework.GetVehicleDataColumn()
@@ -1053,7 +1116,7 @@ lib.callback.register('tr_adminmenu:getVehicles', function(source)
     end
     MySQL.Async.fetchAll(query, {}, function(vehicles)
         local list = {}
-        for _, v in ipairs(vehicles) do
+        for _, v in ipairs(vehicles or {}) do
             local modelName = ''
             if Framework.Name == 'esx' then
                 if v.vehicle then
@@ -1083,30 +1146,38 @@ lib.callback.register('tr_adminmenu:getVehicles', function(source)
     end)
     return Citizen.Await(p)
 end)
-RegisterNetEvent('tr_adminmenu:removeVehicle')
-AddEventHandler('tr_adminmenu:removeVehicle', function(plate)
+RegisterNetEvent('esx_adminsystem:menu:removeVehicle')
+AddEventHandler('esx_adminsystem:menu:removeVehicle', function(plate)
     local source = source
     if not HasPermission(source, 'manage_vehicles') then return end
+    plate = validPlate(plate)
+    if not plate then return end
     MySQL.Async.execute('DELETE FROM ' .. Framework.GetVehiclesTable() .. ' WHERE plate = ?', { plate })
     local adminName = GetFormattedName(source)
     LogAction(Framework.GetIdentifier(source), adminName, 'removevehicle', 'vehicle', 'Removed vehicle with plate: ' .. plate, '', '', source, nil)
     SendNotification(source, 'success', locale('vehicle_removed', plate))
 end)
-RegisterNetEvent('tr_adminmenu:changePlate')
-AddEventHandler('tr_adminmenu:changePlate', function(oldPlate, newPlate)
+RegisterNetEvent('esx_adminsystem:menu:changePlate')
+AddEventHandler('esx_adminsystem:menu:changePlate', function(oldPlate, newPlate)
     local source = source
     if not HasPermission(source, 'manage_vehicles') then return end
+    oldPlate, newPlate = validPlate(oldPlate), validPlate(newPlate)
+    if not oldPlate or not newPlate then return end
     MySQL.Async.execute('UPDATE ' .. Framework.GetVehiclesTable() .. ' SET plate = ? WHERE plate = ?', { newPlate, oldPlate })
     local adminName = GetFormattedName(source)
     LogAction(Framework.GetIdentifier(source), adminName, 'changeplate', 'vehicle', 'Changed plate from ' .. oldPlate .. ' to ' .. newPlate, '', '', source, nil)
     SendNotification(source, 'success', locale('plate_changed', newPlate))
 end)
-RegisterNetEvent('tr_adminmenu:addVehicle')
-AddEventHandler('tr_adminmenu:addVehicle', function(playerId, model, plate)
+RegisterNetEvent('esx_adminsystem:menu:addVehicle')
+AddEventHandler('esx_adminsystem:menu:addVehicle', function(playerId, model, plate)
     local source = source
     if not HasPermission(source, 'manage_vehicles') then return end
+    playerId = validTarget(playerId)
+    if not playerId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(playerId)
     if not Player then return SendNotification(source, 'error', locale('player_not_found')) end
+    model, plate = validModel(model), validPlate(plate)
+    if not model or not plate then return end
     local identifier = Framework.GetIdentifier(playerId)
     local vehTable = Framework.GetVehiclesTable()
     local ownerCol = Framework.GetVehicleOwnerColumn()
@@ -1131,27 +1202,47 @@ AddEventHandler('tr_adminmenu:addVehicle', function(playerId, model, plate)
     LogAction(Framework.GetIdentifier(source), adminName, 'addvehicle', 'vehicle', 'Added vehicle ' .. model .. ' plate ' .. plate, tostring(playerId), targetName, source, playerId)
     SendNotification(source, 'success', locale('vehicle_added', model, plate))
 end)
-RegisterNetEvent('tr_adminmenu:requestAppearance')
-AddEventHandler('tr_adminmenu:requestAppearance', function(targetId)
+local appearanceRequests = {}
+RegisterNetEvent('esx_adminsystem:menu:requestAppearance')
+AddEventHandler('esx_adminsystem:menu:requestAppearance', function(targetId)
     local source = source
     if not IsAdmin(source) then return end
+    targetId = validTarget(targetId)
+    if not targetId then TriggerClientEvent('esx_adminsystem:menu:receiveAppearance', source, false); return end
     local Player = Framework.GetPlayer(targetId)
     if not Player then return end
-    TriggerClientEvent('tr_adminmenu:getMyAppearance', targetId, source)
+    appearanceRequests[source] = { target = targetId, at = os.time() }
+    TriggerClientEvent('esx_adminsystem:menu:getMyAppearance', targetId, source)
 end)
-RegisterNetEvent('tr_adminmenu:returnAppearance')
-AddEventHandler('tr_adminmenu:returnAppearance', function(requesterId, appearance)
-    TriggerClientEvent('tr_adminmenu:receiveAppearance', requesterId, appearance)
+RegisterNetEvent('esx_adminsystem:menu:returnAppearance')
+AddEventHandler('esx_adminsystem:menu:returnAppearance', function(requesterId, appearance)
+    local source = source
+    local request = appearanceRequests[requesterId]
+    if not request or request.target ~= source or os.time() - request.at > 15 then return end
+    appearanceRequests[requesterId] = nil
+    if type(appearance) ~= 'table' or type(appearance.model) ~= 'number' or appearance.model <= 0 then
+        TriggerClientEvent('esx_adminsystem:menu:receiveAppearance', requesterId, false)
+        return
+    end
+    for _, key in ipairs({'components', 'props', 'headOverlays', 'headBlend'}) do
+        if appearance[key] ~= nil and type(appearance[key]) ~= 'table' then
+            TriggerClientEvent('esx_adminsystem:menu:receiveAppearance', requesterId, false)
+            return
+        end
+    end
+    if IsAdmin(requesterId) then TriggerClientEvent('esx_adminsystem:menu:receiveAppearance', requesterId, appearance) end
 end)
-RegisterNetEvent('tr_adminmenu:announce')
-AddEventHandler('tr_adminmenu:announce', function(message)
+RegisterNetEvent('esx_adminsystem:menu:announce')
+AddEventHandler('esx_adminsystem:menu:announce', function(message)
     local source = source
     if not HasPermission(source, 'send_announcement') then return end
-    TriggerClientEvent('tr_adminmenu:receiveAnnouncement', -1, { message = message, admin = GetPlayerName(source) })
+    message = validText(message, 500)
+    if not message then return end
+    TriggerClientEvent('esx_adminsystem:menu:receiveAnnouncement', -1, { message = message, admin = GetPlayerName(source), duration = Config.Menu.AnnouncementDuration })
     local adminName = GetFormattedName(source)
     LogAction(Framework.GetIdentifier(source), adminName, 'announcement', 'system', message, '', '', source, nil)
 end)
-lib.callback.register('tr_adminmenu:getWeeklyStats', function(source)
+lib.callback.register('esx_adminsystem:menu:getWeeklyStats', function(source)
     if not IsAdmin(source) then return {} end
     local stats = { bans = 0, kicks = 0, warns = 0 }
     local pending = 3
@@ -1159,10 +1250,10 @@ lib.callback.register('tr_adminmenu:getWeeklyStats', function(source)
     local function done() pending = pending - 1; if pending == 0 then p:resolve(stats) end end
     MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_bans WHERE timestamp > NOW() - INTERVAL 7 DAY', {}, function(c) stats.bans = c or 0; done() end)
     MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_logs WHERE action = "kick" AND timestamp > NOW() - INTERVAL 7 DAY', {}, function(c) stats.kicks = c or 0; done() end)
-    MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_logs WHERE action = "warn" AND timestamp > NOW() - INTERVAL 7 DAY', {}, function(c) stats.warns = c or 0; done() end)
+    MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_warnings WHERE timestamp > NOW() - INTERVAL 7 DAY', {}, function(c) stats.warns = c or 0; done() end)
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getTopPlayers', function(source)
+lib.callback.register('esx_adminsystem:menu:getTopPlayers', function(source)
     if not IsAdmin(source) then return {} end
     local result = { richest = {}, newest = {} }
     local onlinePlayers = Framework.GetAllPlayers()
@@ -1177,12 +1268,10 @@ lib.callback.register('tr_adminmenu:getTopPlayers', function(source)
     local pending = 2
     local p = promise.new()
     local function done() pending = pending - 1; if pending == 0 then p:resolve(result) end end
-    local usersTable = Framework.GetUsersTable()
-    local idCol = Framework.GetIdentifierColumn()
     if Framework.Name == 'esx' then
         MySQL.Async.fetchAll('SELECT ' .. idCol .. ', firstname, lastname, accounts FROM ' .. usersTable, {}, function(users)
             local richestList = {}
-            for _, u in ipairs(users) do
+            for _, u in ipairs(users or {}) do
                 local money = 0
                 if u.accounts then
                     local ok, accounts = pcall(json.decode, u.accounts)
@@ -1206,7 +1295,7 @@ lib.callback.register('tr_adminmenu:getTopPlayers', function(source)
     else
         MySQL.Async.fetchAll('SELECT ' .. idCol .. ', charinfo, money FROM ' .. usersTable, {}, function(users)
             local richestList = {}
-            for _, u in ipairs(users) do
+            for _, u in ipairs(users or {}) do
                 local money = 0
                 if u.money then
                     local moneyData = u.money
@@ -1230,7 +1319,7 @@ lib.callback.register('tr_adminmenu:getTopPlayers', function(source)
     end
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getJobStats', function(source)
+lib.callback.register('esx_adminsystem:menu:getJobStats', function(source)
     if not IsAdmin(source) then return {} end
     local p = promise.new()
     local allJobs = Framework.GetAllJobs()
@@ -1238,7 +1327,7 @@ lib.callback.register('tr_adminmenu:getJobStats', function(source)
     if Framework.Name == 'esx' then
         MySQL.Async.fetchAll('SELECT job, COUNT(*) as count FROM ' .. usersTable .. ' GROUP BY job ORDER BY count DESC', {}, function(jobs)
             local result = {}
-            for _, j in ipairs(jobs) do
+            for _, j in ipairs(jobs or {}) do
                 local label = j.job
                 if allJobs and allJobs[j.job] then label = allJobs[j.job].label end
                 if label then label = label:gsub("^%l", string.upper) end
@@ -1268,33 +1357,38 @@ lib.callback.register('tr_adminmenu:getJobStats', function(source)
     end
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getWarnings', function(source, targetId)
+lib.callback.register('esx_adminsystem:menu:getWarnings', function(source, targetId)
     if not IsAdmin(source) then return {} end
+    targetId = validTarget(targetId)
+    if not targetId then return {} end
     local identifier = Framework.GetIdentifier(targetId)
     if not identifier then return {} end
     local p = promise.new()
-    MySQL.Async.fetchAll('SELECT id, admin, details as reason, UNIX_TIMESTAMP(timestamp) as date FROM admin_logs WHERE target = @identifier AND action = "warn" ORDER BY timestamp DESC', { ['@identifier'] = identifier }, function(results)
+    MySQL.Async.fetchAll('SELECT id, admin_name as admin, reason, UNIX_TIMESTAMP(timestamp) as date FROM admin_warnings WHERE target_identifier = ? ORDER BY timestamp DESC', {identifier}, function(results)
         local warnings = {}
-        for _, w in ipairs(results) do table.insert(warnings, { id = w.id, admin = w.admin, reason = w.reason, timestamp = w.date }) end
+        for _, w in ipairs(results or {}) do warnings[#warnings + 1] = { id = w.id, admin = w.admin, reason = w.reason, timestamp = w.date } end
         p:resolve(warnings)
     end)
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getPlayerBans', function(source, targetId)
+lib.callback.register('esx_adminsystem:menu:getPlayerBans', function(source, targetId)
     if not IsAdmin(source) then return {} end
+    targetId = validTarget(targetId)
+    if not targetId then return {} end
     local identifier = Framework.GetIdentifier(targetId)
-    if not identifier then return {} end
+    local stable = getBanIdentifier(targetId)
+    if not identifier and not stable then return {} end
     local p = promise.new()
-    MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE identifier = @identifier ORDER BY id DESC', { ['@identifier'] = identifier }, function(results)
+    MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE identifier = ? OR identifier = ? OR esx_identifier = ? ORDER BY id DESC', {identifier or '', stable or '', identifier or ''}, function(results)
         local bans = {}
-        for _, b in ipairs(results) do
-            table.insert(bans, { reason = b.reason, admin = b.banner_name or b.banner, active = (b.unbanned_by == nil and (b.expire == nil or b.expire == 0 or b.expire > os.time() or b.expire > 2147483647)) })
+        for _, b in ipairs(results or {}) do
+            bans[#bans + 1] = { reason = b.reason, admin = b.banner_name or b.banner, active = banIsActive(b) }
         end
         p:resolve(bans)
     end)
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getOfflinePlayers', function(source)
+lib.callback.register('esx_adminsystem:menu:getOfflinePlayers', function(source)
     if not IsAdmin(source) or not HasPermission(source, 'offline_players') then return {} end
     local onlinePlayers = Framework.GetAllPlayers()
     local onlineIds = {}
@@ -1306,16 +1400,16 @@ lib.callback.register('tr_adminmenu:getOfflinePlayers', function(source)
     local p = promise.new()
     local idCol = Framework.GetIdentifierColumn()
     if Framework.Name == 'esx' then
-        local phoneEnabled = Config.PlayerInfoFields.phone and Config.PhoneNumberTable and Config.PhoneNumberTable ~= '' and Config.PhoneNumberColumn and Config.PhoneNumberColumn ~= ''
-        local phoneCol = phoneEnabled and Config.PhoneNumberColumn or nil
-        local phoneTable = phoneEnabled and Config.PhoneNumberTable or nil
+        local phoneEnabled = Config.Menu.PlayerInfoFields.phone and Config.Menu.PhoneNumberTable and Config.Menu.PhoneNumberTable ~= '' and Config.Menu.PhoneNumberColumn and Config.Menu.PhoneNumberColumn ~= ''
+        local phoneCol = phoneEnabled and Config.Menu.PhoneNumberColumn or nil
+        local phoneTable = phoneEnabled and Config.Menu.PhoneNumberTable or nil
         local query = 'SELECT identifier, firstname, lastname, job, job_grade, accounts, `group`'
-        if Config.PlayerInfoFields.job2 then query = query .. ', job2, job2_grade' end
+        if Config.Menu.PlayerInfoFields.job2 then query = query .. ', job2, job2_grade' end
         if phoneEnabled and phoneTable == 'users' then query = query .. ', ' .. phoneCol end
         query = query .. ' FROM users'
         MySQL.Async.fetchAll(query, {}, function(users)
             local result = {}
-            for _, u in ipairs(users) do
+            for _, u in ipairs(users or {}) do
                 if not onlineIds[u.identifier] then
                     local money, bank, blackMoney = Framework.ParseOfflineAccounts(u)
                     table.insert(result, {
@@ -1323,7 +1417,7 @@ lib.callback.register('tr_adminmenu:getOfflinePlayers', function(source)
                         name = (u.firstname or 'Unknown') .. ' ' .. (u.lastname or ''),
                         firstname = u.firstname or 'Unknown', lastname = u.lastname or '',
                         job = u.job or 'unemployed',
-                        job2 = Config.PlayerInfoFields.job2 and (u.job2 or 'none') or nil,
+                        job2 = Config.Menu.PlayerInfoFields.job2 and (u.job2 or 'none') or nil,
                         jobGrade = u.job_grade or 0, group = u['group'] or 'user',
                         money = money, bank = bank, blackMoney = blackMoney,
                         phoneNumber = (phoneEnabled and phoneTable == 'users' and u[phoneCol]) or 'N/A',
@@ -1335,7 +1429,7 @@ lib.callback.register('tr_adminmenu:getOfflinePlayers', function(source)
     else
         MySQL.Async.fetchAll('SELECT citizenid, charinfo, job, money, gang FROM players', {}, function(users)
             local result = {}
-            for _, u in ipairs(users) do
+            for _, u in ipairs(users or {}) do
                 if not onlineIds[u.citizenid] then
                     local name = Framework.GetPlayerNameFromDB(u)
                     local money, bank, crypto = Framework.ParseOfflineAccounts(u)
@@ -1357,30 +1451,25 @@ lib.callback.register('tr_adminmenu:getOfflinePlayers', function(source)
     end
     return Citizen.Await(p)
 end)
-lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, identifier)
+lib.callback.register('esx_adminsystem:menu:getOfflinePlayerData', function(source, identifier)
     if not IsAdmin(source) or not HasPermission(source, 'offline_players') then return nil end
-    if not identifier or identifier == '' then return nil end
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return nil end
     local p = promise.new()
     local result = {}
     local vehTable = Framework.GetVehiclesTable()
     local vehOwnerCol = Framework.GetVehicleOwnerColumn()
     if Framework.Name == 'esx' then
-        local phoneEnabled = Config.PlayerInfoFields.phone and Config.PhoneNumberTable and Config.PhoneNumberTable ~= '' and Config.PhoneNumberColumn and Config.PhoneNumberColumn ~= ''
-        local phoneCol = phoneEnabled and Config.PhoneNumberColumn or nil
-        local phoneTable = phoneEnabled and Config.PhoneNumberTable or nil
-        local playtimeEnabled = Config.PlayerInfoFields.playtime and Config.PlaytimeTable and Config.PlaytimeTable ~= '' and Config.PlaytimeColumn and Config.PlaytimeColumn ~= ''
-        local playtimeCol = playtimeEnabled and Config.PlaytimeColumn or nil
-        local playtimeTable = playtimeEnabled and Config.PlaytimeTable or nil
+        local phoneEnabled = Config.Menu.PlayerInfoFields.phone and Config.Menu.PhoneNumberTable and Config.Menu.PhoneNumberTable ~= '' and Config.Menu.PhoneNumberColumn and Config.Menu.PhoneNumberColumn ~= ''
+        local phoneCol = phoneEnabled and Config.Menu.PhoneNumberColumn or nil
+        local phoneTable = phoneEnabled and Config.Menu.PhoneNumberTable or nil
+        local playtimeEnabled = Config.Menu.PlayerInfoFields.playtime and Config.Menu.PlaytimeTable and Config.Menu.PlaytimeTable ~= '' and Config.Menu.PlaytimeColumn and Config.Menu.PlaytimeColumn ~= ''
+        local playtimeCol = playtimeEnabled and Config.Menu.PlaytimeColumn or nil
+        local playtimeTable = playtimeEnabled and Config.Menu.PlaytimeTable or nil
         local tasks = 5
         if phoneEnabled and phoneTable ~= 'users' then tasks = tasks + 1 end
         if playtimeEnabled and playtimeTable ~= 'users' then tasks = tasks + 1 end
         local function finish() tasks = tasks - 1; if tasks == 0 then p:resolve(result) end end
-        local selectCols = 'uuid, identifier, firstname, lastname, dateofbirth, sex, job, job_grade, accounts, `group`, inventory, position, created_at, last_seen'
-        if Config.PlayerInfoFields.job2 then selectCols = selectCols .. ', job2, job2_grade' end
-        if Config.PlayerInfoFields.metadata_job then selectCols = selectCols .. ', metadata' end
-        if phoneEnabled and phoneTable == 'users' then selectCols = selectCols .. ', ' .. phoneCol end
-        if playtimeEnabled and playtimeTable == 'users' then selectCols = selectCols .. ', ' .. playtimeCol end
-        MySQL.Async.fetchAll('SELECT ' .. selectCols .. ' FROM users WHERE identifier = ?', {identifier}, function(rows)
+        MySQL.Async.fetchAll('SELECT * FROM users WHERE identifier = ?', {identifier}, function(rows)
             if not rows or not rows[1] then tasks = 0; p:resolve(nil); return end
             local u = rows[1]
             local money, bank, blackMoney = Framework.ParseOfflineAccounts(u)
@@ -1392,7 +1481,7 @@ lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, iden
                 local grades = allJobs[u.job].grades
                 if grades then for _, g in pairs(grades) do if g.grade == u.job_grade then gradeLabel = g.label or gradeLabel; break end end end
             end
-            result.id = u.id; result.identifier = u.identifier
+            result.id = u.id; result.identifier = u.identifier; result.uuid = u.uuid or u.identifier
             result.name = (u.firstname or 'Unknown') .. ' ' .. (u.lastname or '')
             result.firstname = u.firstname or 'Unknown'; result.lastname = u.lastname or ''
             result.dateofbirth = u.dateofbirth or 'N/A'; result.sex = u.sex or 'N/A'
@@ -1403,8 +1492,8 @@ lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, iden
             result.phoneNumber = (phoneEnabled and phoneTable == 'users' and u[phoneCol]) or 'N/A'
             result.playtime = (playtimeEnabled and playtimeTable == 'users' and u[playtimeCol]) or 0
             result.created_at = u.created_at or 'N/A'; result.last_seen = u.last_seen or 'N/A'
-            result.playerInfoFields = Config.PlayerInfoFields
-            if Config.PlayerInfoFields.job2 then
+            result.playerInfoFields = Config.Menu.PlayerInfoFields
+            if Config.Menu.PlayerInfoFields.job2 then
                 result.job2 = u.job2 or 'none'; result.job2Grade = u.job2_grade or 0
                 local job2Label = result.job2; local job2GradeLabel = tostring(result.job2Grade)
                 if allJobs and allJobs[result.job2] then
@@ -1414,7 +1503,7 @@ lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, iden
                 end
                 result.job2Label = job2Label; result.job2GradeLabel = job2GradeLabel
             end
-            if Config.PlayerInfoFields.metadata_job and u.metadata then
+            if Config.Menu.PlayerInfoFields.metadata_job and u.metadata then
                 local okMeta, meta = pcall(json.decode, u.metadata)
                 if okMeta and meta and meta.job then
                     result.metadataJob = meta.job.name or 'none'; result.metadataJobLabel = meta.job.label or result.metadataJob
@@ -1427,7 +1516,7 @@ lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, iden
             if u.inventory and type(u.inventory) == 'string' and u.inventory ~= '' then
                 local okInv, parsed = pcall(json.decode, u.inventory)
                 if okInv and type(parsed) == 'table' then
-                    for _, item in ipairs(parsed) do
+                    for _, item in pairs(parsed) do
                         if item.name and item.count and item.count > 0 then
                             table.insert(invData, { name = item.name, label = item.label or item.name, count = item.count, slot = item.slot or 0, image = 'nui://ox_inventory/web/images/' .. item.name .. '.png' })
                         end
@@ -1438,11 +1527,11 @@ lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, iden
             finish()
         end)
         MySQL.Async.fetchScalar('SELECT COUNT(*) FROM ' .. vehTable .. ' WHERE ' .. vehOwnerCol .. ' = ?', {identifier}, function(count) result.vehiclesCount = count or 0; finish() end)
-        MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_logs WHERE target = ? AND action = "warn"', {identifier}, function(count) result.warnsCount = count or 0; finish() end)
+        MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_warnings WHERE target_identifier = ?', {identifier}, function(count) result.warnsCount = count or 0; finish() end)
         MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_logs WHERE target = ? AND action = "kick"', {identifier}, function(count) result.kicksCount = count or 0; finish() end)
-        MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE identifier = ? ORDER BY id DESC', {identifier}, function(bans)
+        MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE identifier = ? OR identifier = ? OR esx_identifier = ? ORDER BY id DESC', {offlineBanIdentifier(identifier), identifier, identifier}, function(bans)
             local banList = {}
-            if bans then for _, b in ipairs(bans) do table.insert(banList, { reason = b.reason, admin = b.banner_name or b.banner, active = (b.unbanned_by == nil and (b.expire == nil or b.expire == 0 or b.expire > os.time())) }) end end
+            if bans then for _, b in ipairs(bans) do table.insert(banList, { reason = b.reason, admin = b.banner_name or b.banner, active = banIsActive(b) }) end end
             result.bans = banList; result.bansCount = #banList; finish()
         end)
         if phoneEnabled and phoneTable ~= 'users' then
@@ -1483,29 +1572,31 @@ lib.callback.register('tr_adminmenu:getOfflinePlayerData', function(source, iden
                 result.job2 = gangData.name or 'none'; result.job2Label = gangData.label or result.job2
                 result.job2Grade = gangData.grade and gangData.grade.level or 0; result.job2GradeLabel = gangData.grade and gangData.grade.name or '0'
             end
-            result.group = 'user'; result.playerInfoFields = Config.PlayerInfoFields
+            result.group = 'user'; result.playerInfoFields = Config.Menu.PlayerInfoFields
             result.position = nil
             if u.position then local okPos, pos = pcall(json.decode, u.position); if okPos and type(pos) == 'table' then result.position = pos end end
             result.inventory = {}
             finish()
         end)
         MySQL.Async.fetchScalar('SELECT COUNT(*) FROM ' .. vehTable .. ' WHERE ' .. vehOwnerCol .. ' = ?', {identifier}, function(count) result.vehiclesCount = count or 0; finish() end)
-        MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_logs WHERE target = ? AND action = "warn"', {identifier}, function(count) result.warnsCount = count or 0; finish() end)
+        MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_warnings WHERE target_identifier = ?', {identifier}, function(count) result.warnsCount = count or 0; finish() end)
         MySQL.Async.fetchScalar('SELECT COUNT(*) FROM admin_logs WHERE target = ? AND action = "kick"', {identifier}, function(count) result.kicksCount = count or 0; finish() end)
-        MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE identifier = ? ORDER BY id DESC', {identifier}, function(bans)
+        MySQL.Async.fetchAll('SELECT * FROM admin_bans WHERE identifier = ? OR identifier = ? OR esx_identifier = ? ORDER BY id DESC', {offlineBanIdentifier(identifier), identifier, identifier}, function(bans)
             local banList = {}
-            if bans then for _, b in ipairs(bans) do table.insert(banList, { reason = b.reason, admin = b.banner_name or b.banner, active = (b.unbanned_by == nil and (b.expire == nil or b.expire == 0 or b.expire > os.time())) }) end end
+            if bans then for _, b in ipairs(bans) do table.insert(banList, { reason = b.reason, admin = b.banner_name or b.banner, active = banIsActive(b) }) end end
             result.bans = banList; result.bansCount = #banList; finish()
         end)
     end
     return Citizen.Await(p)
 end)
-RegisterNetEvent('tr_adminmenu:offlineSetJob')
-AddEventHandler('tr_adminmenu:offlineSetJob', function(identifier, job, grade)
+RegisterNetEvent('esx_adminsystem:menu:offlineSetJob')
+AddEventHandler('esx_adminsystem:menu:offlineSetJob', function(identifier, job, grade)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_job') then return end
-    if not identifier or not job then return end
-    grade = grade or 0
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    job, grade = validJob(job, grade or 0)
+    if not job then return SendNotification(source, 'error', locale('invalid_job')) end
     if Framework.Name == 'esx' then
         MySQL.Async.execute('UPDATE users SET job = ?, job_grade = ? WHERE identifier = ?', {job, grade, identifier})
     else
@@ -1522,19 +1613,31 @@ AddEventHandler('tr_adminmenu:offlineSetJob', function(identifier, job, grade)
     LogAction(Framework.GetIdentifier(source), adminName, 'set_job', 'management', 'Offline set job to ' .. job .. ' grade ' .. grade, identifier, '', source, nil)
     SendNotification(source, 'success', locale('offline_job_updated', job))
 end)
-RegisterNetEvent('tr_adminmenu:offlineSetGroup')
-AddEventHandler('tr_adminmenu:offlineSetGroup', function(identifier, group)
+RegisterNetEvent('esx_adminsystem:menu:offlineSetGroup')
+AddEventHandler('esx_adminsystem:menu:offlineSetGroup', function(identifier, group)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_group') then return end
-    if not identifier or not group then return end
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    group = AdminSystem.NormalizeGroup(group)
+    if not AdminSystem.IsAllowedSetGroup(group) then return SendNotification(source, 'error', locale('invalid_group')) end
     if Framework.Name == 'esx' then
         local usersTable = Framework.GetUsersTable()
         local idCol = Framework.GetIdentifierColumn()
-        MySQL.Async.execute('UPDATE ' .. usersTable .. ' SET `group` = ? WHERE ' .. idCol .. ' = ?', {group, identifier})
+        MySQL.Async.fetchAll('SELECT `group` FROM users WHERE identifier = ?', {identifier}, function(rows)
+            if not rows or not rows[1] then return SendNotification(source, 'error', locale('player_not_found')) end
+            local allowed, reason = AdminSystem.CanManageGroup(Framework.GetGroup(source), rows[1]['group'], group, false)
+            if not allowed then return SendNotification(source, 'error', locale(reason)) end
+            MySQL.Async.execute('UPDATE ' .. usersTable .. ' SET `group` = ? WHERE ' .. idCol .. ' = ?', {group, identifier})
+            local adminName = GetFormattedName(source)
+            LogAction(Framework.GetIdentifier(source), adminName, 'set_group', 'management', 'Offline set group to ' .. group, identifier, '', source, nil)
+            SendNotification(source, 'success', locale('offline_group_updated', group))
+        end)
+        return
     else
         MySQL.Async.fetchAll('SELECT license FROM players WHERE citizenid = ?', {identifier}, function(rows)
             if not rows or not rows[1] or not rows[1].license then
-                print('[tr_adminmenu] ^1ERROR: Could not find license for citizenid ' .. tostring(identifier) .. '^7')
+                print('[esx_adminsystem] ^1ERROR: Could not find license for citizenid ' .. tostring(identifier) .. '^7')
                 return
             end
             local licenseHash = rows[1].license:gsub('^license:', '')
@@ -1543,19 +1646,18 @@ AddEventHandler('tr_adminmenu:offlineSetGroup', function(identifier, group)
                 ExecuteCommand(('remove_principal identifier.license:%s qbcore.%s'):format(licenseHash, oldGroup))
             end
             ExecuteCommand(('add_principal identifier.license:%s qbcore.%s'):format(licenseHash, group))
-            print(('[tr_adminmenu] ^2Offline set group for license:%s to qbcore.%s^7'):format(licenseHash, group))
+            print(('[esx_adminsystem] ^2Offline set group for license:%s to qbcore.%s^7'):format(licenseHash, group))
         end)
     end
-    local adminName = GetFormattedName(source)
-    LogAction(Framework.GetIdentifier(source), adminName, 'set_group', 'management', 'Offline set group to ' .. group, identifier, '', source, nil)
-    SendNotification(source, 'success', locale('offline_group_updated', group))
 end)
-RegisterNetEvent('tr_adminmenu:offlineSetMoney')
-AddEventHandler('tr_adminmenu:offlineSetMoney', function(identifier, moneyType, amount)
+RegisterNetEvent('esx_adminsystem:menu:offlineSetMoney')
+AddEventHandler('esx_adminsystem:menu:offlineSetMoney', function(identifier, moneyType, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_money') then return end
-    if not identifier or not moneyType then return end
-    amount = tonumber(amount) or 0
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or not validAccount(moneyType) or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    amount = positiveAmount(amount)
+    if not amount then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     local moneyCol = Framework.Name == 'esx' and 'accounts' or 'money'
@@ -1574,12 +1676,14 @@ AddEventHandler('tr_adminmenu:offlineSetMoney', function(identifier, moneyType, 
         SendNotification(source, 'success', locale('offline_money_set', moneyType, amount))
     end)
 end)
-RegisterNetEvent('tr_adminmenu:offlineRemoveMoney')
-AddEventHandler('tr_adminmenu:offlineRemoveMoney', function(identifier, moneyType, amount)
+RegisterNetEvent('esx_adminsystem:menu:offlineRemoveMoney')
+AddEventHandler('esx_adminsystem:menu:offlineRemoveMoney', function(identifier, moneyType, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_remove_money') then return end
-    if not identifier or not moneyType then return end
-    amount = tonumber(amount) or 0
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or not validAccount(moneyType) or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    amount = positiveAmount(amount)
+    if not amount then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     local moneyCol = Framework.Name == 'esx' and 'accounts' or 'money'
@@ -1599,12 +1703,14 @@ AddEventHandler('tr_adminmenu:offlineRemoveMoney', function(identifier, moneyTyp
         SendNotification(source, 'success', locale('offline_money_removed', amount, moneyType))
     end)
 end)
-RegisterNetEvent('tr_adminmenu:offlineGiveItem')
-AddEventHandler('tr_adminmenu:offlineGiveItem', function(identifier, itemName, amount)
+RegisterNetEvent('esx_adminsystem:menu:offlineGiveItem')
+AddEventHandler('esx_adminsystem:menu:offlineGiveItem', function(identifier, itemName, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_give_item') then return end
-    if not identifier or not itemName then return end
-    amount = tonumber(amount) or 1
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    amount = positiveAmount(amount)
+    if not amount then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     MySQL.Async.fetchAll('SELECT inventory FROM ' .. usersTable .. ' WHERE ' .. idCol .. ' = ?', {identifier}, function(rows)
@@ -1629,12 +1735,14 @@ AddEventHandler('tr_adminmenu:offlineGiveItem', function(identifier, itemName, a
         SendNotification(source, 'success', locale('offline_item_added', amount, itemName))
     end)
 end)
-RegisterNetEvent('tr_adminmenu:offlineRemoveItem')
-AddEventHandler('tr_adminmenu:offlineRemoveItem', function(identifier, itemName, amount)
+RegisterNetEvent('esx_adminsystem:menu:offlineRemoveItem')
+AddEventHandler('esx_adminsystem:menu:offlineRemoveItem', function(identifier, itemName, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_remove_item') then return end
-    if not identifier or not itemName then return end
-    amount = tonumber(amount) or 1
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    amount = positiveAmount(amount)
+    if not amount then return end
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     MySQL.Async.fetchAll('SELECT inventory FROM ' .. usersTable .. ' WHERE ' .. idCol .. ' = ?', {identifier}, function(rows)
@@ -1659,15 +1767,20 @@ AddEventHandler('tr_adminmenu:offlineRemoveItem', function(identifier, itemName,
         SendNotification(source, 'success', locale('offline_item_removed', amount, itemName))
     end)
 end)
-RegisterNetEvent('tr_adminmenu:offlineSpawnVehicle')
-AddEventHandler('tr_adminmenu:offlineSpawnVehicle', function(identifier, vehicleModel, plateStr)
+RegisterNetEvent('esx_adminsystem:menu:offlineSpawnVehicle')
+AddEventHandler('esx_adminsystem:menu:offlineSpawnVehicle', function(identifier, vehicleModel, plateStr)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_give_vehicle') then return end
-    if not identifier or not vehicleModel then return end
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    vehicleModel = validModel(vehicleModel)
+    if not vehicleModel then return end
     local plate = plateStr
     if not plate or plate == '' then
         plate = string.upper(tostring(math.random(10, 99)) .. string.char(math.random(65, 90)) .. string.char(math.random(65, 90)) .. tostring(math.random(100, 999)))
     end
+    plate = validPlate(plate)
+    if not plate then return end
     local vehTable = Framework.GetVehiclesTable()
     local ownerCol = Framework.GetVehicleOwnerColumn()
     if Framework.Name == 'esx' then
@@ -1691,12 +1804,15 @@ AddEventHandler('tr_adminmenu:offlineSpawnVehicle', function(identifier, vehicle
     LogAction(Framework.GetIdentifier(source), adminName, 'spawn_vehicle', 'vehicle', 'Offline gave vehicle ' .. vehicleModel .. ' (Plate: ' .. plate .. ')', identifier, '', source, nil)
     SendNotification(source, 'success', locale('offline_vehicle_added', vehicleModel))
 end)
-RegisterNetEvent('tr_adminmenu:offlineSetPos')
-AddEventHandler('tr_adminmenu:offlineSetPos', function(identifier, coords)
+RegisterNetEvent('esx_adminsystem:menu:offlineSetPos')
+AddEventHandler('esx_adminsystem:menu:offlineSetPos', function(identifier, coords)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_position') then return end
-    if not identifier or not coords then return end
-    local posString = json.encode({ x = coords.x, y = coords.y, z = coords.z })
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(coords) ~= 'table' or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    local x, y, z = tonumber(coords.x), tonumber(coords.y), tonumber(coords.z)
+    if not x or not y or not z or math.abs(x) > 10000 or math.abs(y) > 10000 or math.abs(z) > 2000 then return end
+    local posString = json.encode({ x = x, y = y, z = z })
     local usersTable = Framework.GetUsersTable()
     local idCol = Framework.GetIdentifierColumn()
     MySQL.Async.execute('UPDATE ' .. usersTable .. ' SET position = ? WHERE ' .. idCol .. ' = ?', {posString, identifier})
@@ -1704,53 +1820,56 @@ AddEventHandler('tr_adminmenu:offlineSetPos', function(identifier, coords)
     LogAction(Framework.GetIdentifier(source), adminName, 'teleport', 'playerstate', 'Offline set position', identifier, '', source, nil)
     SendNotification(source, 'success', locale('offline_position_set'))
 end)
-RegisterNetEvent('tr_adminmenu:offlineBan')
-AddEventHandler('tr_adminmenu:offlineBan', function(identifier, reason, duration)
+RegisterNetEvent('esx_adminsystem:menu:offlineBan')
+AddEventHandler('esx_adminsystem:menu:offlineBan', function(identifier, reason, duration)
     local source = source
-    if not IsAdmin(source) or not HasPermission(source, 'ban') then return end
-    if not identifier or not reason then return end
+    if not HasPermission(source, 'ban') then return end
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    reason = validText(reason, 500)
+    duration = tonumber(duration)
+    if not reason or not duration or duration < 0 or duration > 315360000 or duration ~= math.floor(duration) then return end
     local adminName = GetFormattedName(source)
-    local adminIdentifier = Framework.GetIdentifier(source)
-    local expire = 0
-    if duration and duration > 0 then expire = os.time() + (duration * 60) end
-    MySQL.Async.fetchAll('SELECT id FROM admin_bans WHERE identifier = ? AND (expire = 0 OR expire > ?)', {identifier, os.time()}, function(rows)
-        if rows and #rows > 0 then return SendNotification(source, 'error', locale('offline_already_banned')) end
-        MySQL.Async.execute('INSERT INTO admin_bans (identifier, name, banner, banner_name, reason, expire) VALUES (?, ?, ?, ?, ?, ?)', {
-            identifier, 'Offline Player', adminIdentifier, adminName, reason, expire
-        }, function()
+    local adminIdentifier = Framework.GetIdentifier(source) or 'unknown'
+    local stable = offlineBanIdentifier(identifier)
+    local expire = duration > 0 and (os.time() + duration) or 0
+    MySQL.Async.fetchAll('SELECT id, expire, unbanned_by FROM admin_bans WHERE identifier = ? OR identifier = ? OR esx_identifier = ?', {stable, identifier, identifier}, function(rows)
+        for _, ban in ipairs(rows or {}) do if banIsActive(ban) then return SendNotification(source, 'error', locale('offline_already_banned')) end end
+        MySQL.Async.execute('INSERT INTO admin_bans (identifier, esx_identifier, name, banner, banner_name, reason, expire) VALUES (?, ?, ?, ?, ?, ?, ?)', {
+            stable, identifier, 'Offline Player', adminIdentifier, adminName, reason, expire
+        }, function(affected)
+            if not affected or affected == 0 then return end
             LogAction(adminIdentifier, adminName, 'ban', 'moderation', 'Offline banned player: ' .. reason, identifier, '', source, nil)
-            SendNotification(source, 'success', locale('offline_player_banned', (duration == 0 and 'Permanently' or duration .. ' minutes')))
-            MySQL.Async.fetchAll('SELECT * FROM admin_bans ORDER BY id DESC', {}, function(bans)
-                local allPlayers = Framework.GetAllPlayers()
-                for _, playerObj in pairs(allPlayers) do
-                    local src = Framework.GetPlayerSource(playerObj)
-                    if Config.AdminGroups[Framework.GetGroup(src)] then
-                        TriggerClientEvent('tr_adminmenu:updateBans', src, bans)
-                    end
-                end
-            end)
+            SendNotification(source, 'success', locale('offline_player_banned', duration == 0 and 'Permanently' or (duration .. ' seconds')))
+            notifyBans()
         end)
     end)
 end)
-RegisterNetEvent('tr_adminmenu:offlineWarn')
-AddEventHandler('tr_adminmenu:offlineWarn', function(identifier, reason)
+RegisterNetEvent('esx_adminsystem:menu:offlineWarn')
+AddEventHandler('esx_adminsystem:menu:offlineWarn', function(identifier, reason)
     local source = source
-    if not IsAdmin(source) or not HasPermission(source, 'warn') then return end
-    if not identifier or not reason then return end
+    if not HasPermission(source, 'warn') then return end
+    if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
+    if isOnlineIdentifier(identifier) then return end
+    reason = validText(reason, 500)
+    if not reason then return end
     local adminName = GetFormattedName(source)
+    MySQL.Async.execute('INSERT INTO admin_warnings (target_identifier, target_name, admin_name, reason) VALUES (?, ?, ?, ?)', {
+        identifier, 'Offline Player', adminName, reason
+    })
     LogAction(Framework.GetIdentifier(source), adminName, 'warn', 'moderation', 'Offline warned player: ' .. reason, identifier, '', source, nil)
     SendNotification(source, 'success', locale('offline_player_warned', reason))
 end)
 CreateThread(function()
     Wait(1000)
-    if Config.SteamWebApiKey and Config.SteamWebApiKey ~= '' then
-        print('^2[tr_adminmenu] Steam Web API Key configured.^7')
+    if Config.Menu.SteamWebApiKey and Config.Menu.SteamWebApiKey ~= '' then
+        print('^2[esx_adminsystem] Steam Web API Key configured.^7')
         for _, playerId in ipairs(GetPlayers()) do GetSteamAvatar(tonumber(playerId)) end
     else
-        print('^3[tr_adminmenu] WARNING: Config.SteamWebApiKey is missing.^7')
+        -- Steam avatars are optional; no warning is needed when disabled.
     end
 end)
-lib.callback.register('tr_adminmenu:getResources', function(source)
+lib.callback.register('esx_adminsystem:menu:getResources', function(source)
     if not HasPermission(source, 'manage_resources') then return {} end
     local resources = {}
     local count = GetNumResources()
@@ -1761,10 +1880,13 @@ lib.callback.register('tr_adminmenu:getResources', function(source)
     table.sort(resources, function(a, b) return a.name < b.name end)
     return resources
 end)
-RegisterNetEvent('tr_adminmenu:manageResource')
-AddEventHandler('tr_adminmenu:manageResource', function(name, action)
+RegisterNetEvent('esx_adminsystem:menu:manageResource')
+AddEventHandler('esx_adminsystem:menu:manageResource', function(name, action)
     local source = source
     if not HasPermission(source, 'manage_resources') then return end
+    if type(name) ~= 'string' or not name:match('^[%w_.%-]+$') or #name > 64 or GetResourceState(name) == 'missing' then return end
+    if name == 'esx_adminsystem' or name == 'es_extended' or name == 'oxmysql' or name == 'ox_lib' then return end
+    if action ~= 'start' and action ~= 'stop' and action ~= 'restart' then return end
     if action == 'start' then ExecuteCommand('start ' .. name)
     elseif action == 'stop' then ExecuteCommand('stop ' .. name)
     elseif action == 'restart' then ExecuteCommand('restart ' .. name) end
@@ -1773,11 +1895,11 @@ AddEventHandler('tr_adminmenu:manageResource', function(name, action)
     SendNotification(source, 'success', locale('resource_actioned', action, name))
 end)
 CreateThread(function()
-    if Config.LogDeletionHours and Config.LogDeletionHours > 0 then
+    if Config.Menu.LogDeletionHours and Config.Menu.LogDeletionHours > 0 then
         while true do
             Wait(1800000)
-            MySQL.Async.execute('DELETE FROM admin_logs WHERE timestamp < DATE_SUB(NOW(), INTERVAL ? HOUR)', { Config.LogDeletionHours }, function(rowsChanged)
-                if rowsChanged > 0 then print(('[tr_adminmenu] Auto-deleted %d old log entries'):format(rowsChanged)) end
+            MySQL.Async.execute('DELETE FROM admin_logs WHERE timestamp < DATE_SUB(NOW(), INTERVAL ? HOUR)', { Config.Menu.LogDeletionHours }, function(rowsChanged)
+                if rowsChanged > 0 then print(('[esx_adminsystem] Auto-deleted %d old log entries'):format(rowsChanged)) end
             end)
         end
     end

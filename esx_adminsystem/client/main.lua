@@ -44,7 +44,10 @@ AddEventHandler('esx_admin:vehRepair', function()
     if IsPedInAnyVehicle(ped, false) then
         local vehicle = GetVehiclePedIsIn(ped, false)
 		SetVehicleFixed(vehicle)
-		SetVehicleFuelLevel(100)
+        SetVehicleEngineHealth(vehicle, 1000.0)
+        SetVehicleBodyHealth(vehicle, 1000.0)
+        SetVehiclePetrolTankHealth(vehicle, 1000.0)
+		SetVehicleFuelLevel(vehicle, 100.0)
 		SetVehicleDirtLevel(vehicle, 0.0)
     else
         TriggerEvent("chatMessage", "[SYSTEM]", {255, 0, 0}, "^0Shoma baraye estefade az in command bayad dakhel mashin bashid!")
@@ -53,28 +56,29 @@ end)
 
 RegisterNetEvent('addDonationCar')
 AddEventHandler('addDonationCar', function(newOwner, plate)
-    ESX.TriggerServerCallback("h-vshop:setOwned", function(isdone)
-        local ped = PlayerPedId()
-        local vehicle  = GetVehiclePedIsIn(ped, false)
-        local vehtype = "car"
-        if IsPedInAnyBoat(ped) then
-            vehtype = "boat"
-        elseif IsPedInAnyPlane(ped) then
-            vehtype = "aircraft"
-        elseif IsPedInAnyHeli(ped) then
-		vehtype = "heli"
+    local ped = PlayerPedId()
+    local vehicle = GetVehiclePedIsIn(ped, false)
+    if not vehicle or vehicle == 0 then return end
+    if GetResourceState('h-vshop') ~= 'started' then
+        TriggerEvent('chatMessage', '[SYSTEM]', {255, 0, 0}, '^0 Donation vehicle requires the optional h-vshop resource.')
+        return
+    end
+    local newPlate = plate
+    if not newPlate then
+        if GetResourceState('esx_vehicleshop') == 'started' then
+            local ok, generated = pcall(function() return exports.esx_vehicleshop:GeneratePlate() end)
+            if ok then newPlate = generated end
         end
-        local newPlate
-        if plate then
-            newPlate = plate
-        else
-            newPlate = exports.esx_vehicleshop:GeneratePlate()
-        end
-        local vehicleProps = ESX.Game.GetVehicleProperties(vehicle)
-        vehicleProps.plate = newPlate
-        SetVehicleNumberPlateText(vehicle, newPlate)
+        newPlate = newPlate or GetVehicleNumberPlateText(vehicle)
+    end
+    if type(newPlate) ~= 'string' or newPlate == '' then return end
+    local vehicleProps = ESX.Game.GetVehicleProperties(vehicle)
+    if not vehicleProps then return end
+    vehicleProps.plate = newPlate
+    SetVehicleNumberPlateText(vehicle, newPlate)
+    ESX.TriggerServerCallback('h-vshop:setOwned', function(isdone)
         if isdone then
-            TriggerEvent("chatMessage", "[SYSTEM]", {255, 0, 0}, "^0 car succesfully added")
+            TriggerEvent('chatMessage', '[SYSTEM]', {255, 0, 0}, '^0 car succesfully added')
         end
     end, vehicleProps, true, newOwner)
 end)
@@ -84,7 +88,7 @@ AddEventHandler("onMultiplePress", function(keys)
         local playerData = ESX.GetPlayerData()
         local group = playerData.group or "user"
 
-        if group ~= "user" then
+        if AdminSystem.IsStaffGroup(group) then
             local WaypointHandle = GetFirstBlipInfoId(8)
             if DoesBlipExist(WaypointHandle) then
                 local waypointCoords = GetBlipInfoIdCoord(WaypointHandle)
@@ -325,11 +329,13 @@ Citizen.CreateThread(function()
     end
 end)
 
-lib.callback.register('lunar_garage:getVehicleProperties', function(netId)
+lib.callback.register('esx_adminsystem:getVehicleProperties', function(netId)
+    netId = tonumber(netId)
+    if not netId or netId <= 0 then return end
     local vehicle = NetworkGetEntityFromNetworkId(netId)
-    if DoesEntityExist(vehicle) then
-        return lib.getVehicleProperties(vehicle)
-    end
+    if not vehicle or vehicle == 0 or not DoesEntityExist(vehicle) then return end
+    if lib.getVehicleProperties then return lib.getVehicleProperties(vehicle) end
+    if ESX.Game and ESX.Game.GetVehicleProperties then return ESX.Game.GetVehicleProperties(vehicle) end
 end)
 
 RegisterNetEvent('changeped:client:setPed')

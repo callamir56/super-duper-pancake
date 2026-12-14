@@ -1,4 +1,4 @@
-let resourceName = "tr_adminmenu";
+let resourceName = "esx_adminsystem";
 if (window.GetParentResourceName) {
     resourceName = window.GetParentResourceName();
 }

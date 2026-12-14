@@ -6,6 +6,8 @@ var vuexstore = Vuex.createStore({
         onlineAdmins: [],
         logs: [],
         bans: [],
+        banDurations: [],
+        allItems: [],
         staffMessages: [],
         myPermissions: {},
         myGroup: '',
@@ -46,10 +48,11 @@ var vuexstore = Vuex.createStore({
     mutations: {
         setShowQuickMenu(state, v) { state.showQuickMenu = v; },
         setShowAdminPanel(state, v) { state.showAdminPanel = v; },
-        setPlayers(state, v) { state.players = v || []; state.onlineCount = (v || []).length; },
-        setOnlineAdmins(state, v) { state.onlineAdmins = v || []; },
-        setLogs(state, v) { state.logs = v || []; },
-        setBans(state, v) { state.bans = v || []; },
+        setPlayers(state, v) { state.players = Array.isArray(v) ? v : []; state.onlineCount = state.players.length; },
+        setOnlineAdmins(state, v) { state.onlineAdmins = Array.isArray(v) ? v : []; },
+        setLogs(state, v) { state.logs = Array.isArray(v) ? v : []; },
+        setBans(state, v) { state.bans = Array.isArray(v) ? v : []; },
+        setBanDurations(state, v) { state.banDurations = Array.isArray(v) ? v : []; },
         addStaffMessage(state, v) { state.staffMessages.push(v); },
         setMyPermissions(state, v) { state.myPermissions = v || {}; },
         setMyGroup(state, v) { state.myGroup = v; },
@@ -61,29 +64,26 @@ var vuexstore = Vuex.createStore({
         setMaxPlayers(state, v) { state.maxPlayers = v; },
         setSelectedPlayer(state, v) { state.selectedPlayer = v; },
         setSelectedPlayerMugshot(state, v) { state.selectedPlayerMugshot = v; },
-        setSelectedPlayerInventory(state, v) { state.selectedPlayerInventory = v || []; },
+        setSelectedPlayerInventory(state, v) { state.selectedPlayerInventory = Array.isArray(v) ? v : []; },
         incrementAdminPanelKey(state) { state.adminPanelKey++; },
-        setPlayerWarnings(state, v) { state.selectedPlayerWarnings = v || []; },
-        setPlayerBans(state, v) { state.selectedPlayerBans = v || []; },
+        setPlayerWarnings(state, v) { state.selectedPlayerWarnings = Array.isArray(v) ? v : []; },
+        setPlayerBans(state, v) { state.selectedPlayerBans = Array.isArray(v) ? v : []; },
         setShowWarnModal(state, v) { state.showWarnModal = v; },
         setWarnModalData(state, v) { state.warnModalData = v; },
         setShowDMReceiveModal(state, v) { state.showDMReceiveModal = v; },
         setDMReceiveData(state, v) { state.dmReceiveData = v; },
-        setShowAnnouncementReceive(state, v) { state.showAnnouncementReceive = v; },
-        setAnnouncementData(state, v) {
-            state.announcementData = v;
-            if (v && state.showAnnouncementReceive) {
+        setShowAnnouncementReceive(state, v) {
+            state.showAnnouncementReceive = v;
+            if (v) {
                 if (state.announcementTimeout) clearTimeout(state.announcementTimeout);
-                var duration = v.duration || 7000;
-                state.announcementTimeout = setTimeout(() => {
-                    state.showAnnouncementReceive = false;
-                }, duration);
-            }
+                state.announcementTimeout = setTimeout(() => { state.showAnnouncementReceive = false; }, state.announcementData.duration || 7000);
+            } else if (state.announcementTimeout) { clearTimeout(state.announcementTimeout); }
         },
-        setVehicles(state, v) { state.vehicles = v || []; },
+        setAnnouncementData(state, v) { state.announcementData = v || {}; },
+        setVehicles(state, v) { state.vehicles = Array.isArray(v) ? v : []; },
         setEnabledSections(state, v) { state.enabledSections = v || {}; },
-        setAllItems(state, v) { state.allItems = v || []; },
-        setAvailableJobs(state, v) { state.availableJobs = v || []; },
+        setAllItems(state, v) { state.allItems = Array.isArray(v) ? v : []; },
+        setAvailableJobs(state, v) { state.availableJobs = Array.isArray(v) ? v : []; },
         setAnalytics(state, v) {
             state.analytics = { ...state.analytics, ...v };
         },
@@ -94,7 +94,7 @@ var vuexstore = Vuex.createStore({
             state.analytics.weeklyStats = v || { bans: 0, kicks: 0, warns: 0 };
         },
         setJobStats(state, v) {
-            state.analytics.jobStats = v || [];
+            state.analytics.jobStats = Array.isArray(v) ? v : [];
         },
         createNotification(state, payload) {
             clearTimeout(state.notificationTimeout);
@@ -103,18 +103,18 @@ var vuexstore = Vuex.createStore({
                 state.notification = null;
             }, 3000);
         },
-        setConsoleLogs(state, v) { state.consoleLogs = v || []; },
+        setConsoleLogs(state, v) { state.consoleLogs = Array.isArray(v) ? v : []; },
         addConsoleLog(state, v) {
-            var formatted = v.replace(/\^([0-9])/g, (match, colorCode) => {
+            var formatted = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\^([0-9])/g, (match, colorCode) => {
                 var colors = ['#F0F0F0', '#EF4444', '#10B981', '#F59E0B', '#3B82F6', '#6366F1', '#8B5CF6', '#F0F0F0', '#9CA3AF', '#DB2777'];
                 return '</span><span style="color:' + (colors[parseInt(colorCode)] || '#F0F0F0') + '">';
             });
             formatted = '<span>' + formatted + '</span>';
             state.consoleLogs.push(formatted);
         },
-        setResources(state, v) { state.resources = v || []; },
-        setAvailableGroups(state, v) { state.availableGroups = v || []; },
-        setOfflinePlayers(state, v) { state.offlinePlayers = v || []; },
+        setResources(state, v) { state.resources = Array.isArray(v) ? v : []; },
+        setAvailableGroups(state, v) { state.availableGroups = Array.isArray(v) ? v : []; },
+        setOfflinePlayers(state, v) { state.offlinePlayers = Array.isArray(v) ? v : []; },
         setSelectedOfflinePlayer(state, v) { state.selectedOfflinePlayer = v; },
         setLocales(state, v) { state.locales = v || {}; },
     }
@@ -569,6 +569,7 @@ var AdminPanel = {
             return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
         },
         banDurations() {
+            if (this.$store.state.banDurations.length) return this.$store.state.banDurations;
             return [
                 { label: '1 Hour', seconds: 3600 },
                 { label: '6 Hours', seconds: 21600 },
@@ -582,7 +583,7 @@ var AdminPanel = {
             ];
         },
         logCategories() {
-            return ['quickmenu', 'moderation', 'management', 'playerstate', 'vehicle', 'system'];
+            return ['adminsystem', 'quickmenu', 'moderation', 'management', 'playerstate', 'vehicle', 'system', 'spectate'];
         },
     },
     data() {
@@ -599,6 +600,7 @@ var AdminPanel = {
             logActionSearch: '',
             vehicleSearch: '',
             mugshotLoading: false,
+            mugshotTimeout: null,
             chatInput: '',
             spectateId: '',
             activeActionModal: null,
@@ -669,7 +671,7 @@ var AdminPanel = {
             }
         },
         selectedPlayerMugshot(newVal) {
-            this.mugshotLoading = false;
+            if (newVal !== null && newVal !== undefined) this.mugshotLoading = false;
         }
     },
     mounted() {
@@ -696,6 +698,7 @@ var AdminPanel = {
         if (this.jobStatsInterval) {
             clearInterval(this.jobStatsInterval);
         }
+        if (this.mugshotTimeout) clearTimeout(this.mugshotTimeout);
     },
     methods: {
         goToPlayerProfile(serverId, identifier) {
@@ -879,7 +882,7 @@ var AdminPanel = {
         doAction(action) { window.postNUI('adminAction', { action: action }); },
         formatNumber(num) {
             if (num == null) return '0';
-            return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+            return Number(num).toLocaleString();
         },
         refreshAnalytics() { window.postNUI('getAnalytics'); window.postNUI('getTopPlayers'); window.postNUI('getWeeklyStats'); window.postNUI('getJobStats'); window.postNUI('getOnlineAdmins'); window.postNUI('getPlayers'); },
         formatDay(day) {
@@ -931,8 +934,9 @@ var AdminPanel = {
             this.$store.commit('setSelectedPlayer', null);
             this.$store.commit('setSelectedPlayerMugshot', null);
             this.$store.commit('setSelectedPlayerInventory', []);
-            this.$store.commit('setSelectedPlayerInventory', []);
             this.mugshotLoading = true;
+            if (this.mugshotTimeout) clearTimeout(this.mugshotTimeout);
+            this.mugshotTimeout = setTimeout(() => { this.mugshotLoading = false; }, 8000);
             window.postNUI('getPlayerData', { id: id, withMugshot: true });
             window.postNUI('getPlayerInventory', { id: id });
             window.postNUI('getWarnings', { targetId: id });
@@ -967,8 +971,8 @@ var AdminPanel = {
             this.actionForm.warnReason = '';
             setTimeout(this.refreshSelectedPlayer, 500);
         },
-        closeWarnModal() { this.$store.commit('setShowWarnModal', false); },
-        closeDMReceiveModal() { this.$store.commit('setShowDMReceiveModal', false); },
+        closeWarnModal() { this.$store.commit('setShowWarnModal', false); window.postNUI('closeWarnModal'); },
+        closeDMReceiveModal() { this.$store.commit('setShowDMReceiveModal', false); window.postNUI('closeDMReceiveModal'); },
         openKickModal(player) {
             this.kickForm = { id: player.id, reason: '' };
             this.showKickModal = true;
@@ -1001,8 +1005,6 @@ var AdminPanel = {
             window.postNUI('sendStaffChat', { text: this.chatInput });
             this.chatInput = '';
         },
-        refreshLogs() { window.postNUI('getLogs'); },
-        refreshLogs() { window.postNUI('getLogs'); },
         refreshLogs() { window.postNUI('getLogs'); },
         refreshVehicles() { window.postNUI('getVehicles'); },
         fetchJobs() {
@@ -1119,15 +1121,15 @@ var AdminPanel = {
             this.showAddVehicleModal = false;
             this.addVehicleData = { playerId: '', model: '', plate: '' };
         },
-        formatNumber(n) { return Number(n).toLocaleString(); },
         formatExpire(ts) {
-            if (!ts || ts === 0) return 'Permanent';
-            var d = new Date(ts * 1000);
-            return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
+            if (!ts || ts === 0 || ts === '0' || ts === '0000-00-00 00:00:00') return 'Permanent';
+            var value = Number(ts);
+            if (!isNaN(value)) { if (value > 4102444800) value = Math.floor(value / 1000); var d = new Date(value * 1000); return d.toLocaleDateString() + ' ' + d.toLocaleTimeString(); }
+            return this.formatTimestamp(ts);
         },
         formatTimestamp(ts) {
             if (!ts || ts === 0) return 'Permanent';
-            if (typeof ts === 'number') return new Date(ts * 1000).toLocaleString();
+            if (typeof ts === 'number' || (typeof ts === 'string' && /^\d+$/.test(ts))) { var seconds = Number(ts); if (seconds > 4102444800) seconds = Math.floor(seconds / 1000); return new Date(seconds * 1000).toLocaleString(); }
             if (typeof ts === 'string') {
                 if (ts.indexOf('T') === -1) ts = ts.replace(' ', 'T');
                 var d = new Date(ts);
@@ -1172,13 +1174,17 @@ var AdminPanel = {
         },
         isBanActive(ban) {
             if (ban.unbanned_by) return false;
-            if (ban.expire === 0) return true;
-            return ban.expire > Math.floor(Date.now() / 1000);
+            if (ban.expire == null || ban.expire === '' || ban.expire === 0 || ban.expire === '0' || ban.expire === '0000-00-00 00:00:00') return true;
+            var value = Number(ban.expire);
+            if (!isNaN(value)) { if (value > 4102444800) value = Math.floor(value / 1000); return value > Math.floor(Date.now() / 1000); }
+            var date = new Date(String(ban.expire).replace(' ', 'T'));
+            return !isNaN(date.getTime()) && date.getTime() > Date.now();
         },
         formatDateSeconds(ts) {
-            if (!ts) return '';
-            var d = new Date(ts * 1000);
-            return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
+            if (!ts || ts === '0') return '';
+            var value = Number(ts);
+            if (!isNaN(value)) { if (value > 4102444800) value = Math.floor(value / 1000); var d = new Date(value * 1000); return d.toLocaleDateString() + ' ' + d.toLocaleTimeString(); }
+            return this.formatTimestamp(ts);
         },
         executeClientCode() {
             if (!this.consoleInput) return;
@@ -1276,7 +1282,6 @@ app.component('quickmenu', QuickMenu);
 app.component('adminpanel', AdminPanel);
 app.mount('#app');
 document.getElementById('app').style.display = '';
-document.getElementById('app').style.display = '';
 window.addEventListener('message', function (event) {
     var data = event.data;
     if (!data || !data.action) return;
@@ -1296,12 +1301,6 @@ window.addEventListener('message', function (event) {
         case 'closeAdminPanel':
             vuexstore.commit('setShowAdminPanel', false);
             break;
-        case 'openQuickMenu':
-            vuexstore.commit('setShowQuickMenu', true);
-            break;
-        case 'closeQuickMenu':
-            vuexstore.commit('setShowQuickMenu', false);
-            break;
         case 'setPlayers':
             vuexstore.commit('setPlayers', payload);
             break;
@@ -1313,6 +1312,9 @@ window.addEventListener('message', function (event) {
             break;
         case 'setBans':
             vuexstore.commit('setBans', payload);
+            break;
+        case 'setBanDurations':
+            vuexstore.commit('setBanDurations', payload);
             break;
         case 'addStaffMessage':
             vuexstore.commit('addStaffMessage', payload);
@@ -1379,9 +1381,6 @@ window.addEventListener('message', function (event) {
         case 'openAnnouncement':
             vuexstore.commit('setAnnouncementData', payload);
             vuexstore.commit('setShowAnnouncementReceive', true);
-            setTimeout(() => {
-                vuexstore.commit('setShowAnnouncementReceive', false);
-            }, 8000);
             break;
         case 'receiveAllJobs':
             vuexstore.commit('setAvailableJobs', payload);
@@ -1452,7 +1451,8 @@ window.addEventListener('message', function (event) {
             break;
         case 'receiveScreenshot':
             if (window.adminPanelInstance) {
-                window.adminPanelInstance.screenshotImage = payload;
+                window.adminPanelInstance.screenshotImage = payload || '';
+                if (!payload) window.adminPanelInstance.showScreenshotModal = false;
             }
             break;
         case 'notification':

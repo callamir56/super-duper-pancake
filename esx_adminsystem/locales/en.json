@@ -409,5 +409,8 @@
     "log_teleport": "Teleport",
     "ui_uuid": "UUID",
     "ui_close": "Close",
-    "ui_locales": "Locales"
+    "ui_locales": "Locales",
+    "invalid_group": "Invalid group",
+    "screenshot_resource_missing": "Screenshot resource is not running. Start screencapture or screenshot-basic.",
+    "screenshot_failed": "Could not capture screenshot."
 }

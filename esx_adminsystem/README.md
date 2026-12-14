@@ -1,0 +1,71 @@
+# ESX Admin System 1.1.0
+
+این نسخه، سیستم اصلی `esx_adminsystem` و منوی `esx_adminmenu` را در یک ری‌سورس FiveM ادغام می‌کند. سیستم اصلی مبنای رتبه‌ها، دستورات و لاگ‌هاست.
+
+## نصب
+
+1. فقط پوشهٔ `esx_adminsystem` را در `resources` قرار دهید. نام پوشه را تغییر ندهید.
+2. `es_extended`، `oxmysql` و `ox_lib` را نصب و قبل از این ری‌سورس اجرا کنید.
+3. `esx_adminmenu` قدیمی را از `server.cfg` حذف کنید و نسخهٔ مستقل آن را اجرا نکنید.
+4. در `server.cfg`:
+
+```cfg
+ensure es_extended
+ensure oxmysql
+ensure ox_lib
+ensure esx_adminsystem
+```
+
+5. برای اسکرین‌شات اختیاری، `screencapture` یا `screenshot-basic` را قبل از این ری‌سورس اجرا کنید. نبود آن مانع شروع پنل نمی‌شود.
+6. `addDonationCar` فقط در صورت اجرای اختیاری `h-vshop` کار می‌کند؛ اگر پلاک داده نشود و `esx_vehicleshop` موجود باشد، از آن برای تولید پلاک استفاده می‌شود.
+7. ری‌سورس را ری‌استارت کنید. جداول به‌صورت خودکار ساخته می‌شوند. برای نصب دستی/جدید، `sql/adminmenu.sql` موجود است؛ برای ارتقا از نسخهٔ قدیمی، ابتدا بکاپ بگیرید.
+
+## دستورات
+
+- `/amenu` یا `DELETE`: پنل اصلی
+- `/amenuquick` یا `F10`: منوی سریع
+- `/adminmenu`: نام مستعار پنل اصلی
+- دستورات سیستم اصلی مثل `/addadmin`، `/noclip`، `/goto`، `/bring`، `/heal` و سایر دستورات حفظ شده‌اند. `/fix` یا `/repair` بدون ID خودرؤ خود ادمین را تعمیر می‌کند؛ ID اختیاری برای هدف دیگر است و کنسول باید ID بدهد. `/kick ID reason` برای دلیل چندکلمه‌ای هم پشتیبانی دارد.
+
+## تنظیمات اصلی
+
+فقط `config.lua` را ویرایش کنید. `Config.GroupHierarchy` و `Config.AllowedSetGroups` مبنای رتبه‌ها هستند؛ `Config.Menu` برای تنظیمات منو است. رتبه‌های قدیمی مثل `developer`، `management` و `owner` به رتبه‌های اصلی نگاشت می‌شوند.
+
+- `Config.OwnerIdentifiers`: اگر خالی باشد، تمام اعضای رتبهٔ `founder` می‌توانند `/addadmin` را اجرا کنند. برای محدودسازی، شناسه‌های مجاز را اضافه کنید.
+- `Config.Menu.AdminIdentifiers`: شناسه‌های صریح برای استاف؛ مثال: `['license:...'] = 'founder'`.
+- `Config.Menu.PermissionOverrides`: دسترسی‌های اختیاری برای رتبه‌های استاف موجود؛ مثال: `['helper'] = { ban = true }`. در عملیات آنلاین kick/ban/warn، استاف پایین‌تر نمی‌تواند استاف هم‌رتبه یا بالاتر را هدف بگیرد؛ رتبهٔ founder می‌تواند استاف دیگر را مدیریت کند.
+- `Config.Menu.HexPermissions`: دسترسی‌های اختیاری بر اساس شناسهٔ استاف.
+- `Config.Menu.EnabledSections`: نمایش یا مخفی‌کردن بخش‌های پنل.
+- `Config.Menu.BanDurations`: مدت‌های بن در پنل.
+- `Config.Menu.NotificationSystem`: `nui`، `esx` یا `ox_lib`.
+- `Config.Menu.PlayerInfoFields`: فیلدهای پروفایل؛ `phone` و `playtime` پیش‌فرض خاموش‌اند. اگر ستون یا جدول سفارشی دارید، `PhoneNumberTable/Column` و `PlaytimeTable/Column` را تنظیم کنید.
+
+## Discord و Steam
+
+توکن‌ها در فایل‌ها قرار داده نشده‌اند. در `server.cfg` می‌توانید این convarها را تنظیم کنید:
+
+```cfg
+set esx_adminsystem_webhook ""
+set esx_adminsystem_log_webhook ""
+set esx_adminsystem_goto_webhook ""
+set esx_adminsystem_bring_webhook ""
+set esx_adminsystem_steam_key ""
+```
+
+برای لاگ دسته‌ای منو، `Config.Menu.CategoryWebhooks` را تنظیم کنید یا convarهای `esx_adminsystem_moderation_webhook`، `esx_adminsystem_management_webhook`، `esx_adminsystem_playerstate_webhook`، `esx_adminsystem_vehicle_webhook`، `esx_adminsystem_system_webhook` و `esx_adminsystem_spectate_webhook` را تعیین کنید. اگر مقدار آن خالی باشد، وب‌هوک اصلی استفاده می‌شود. آواتار Steam اختیاری است.
+
+**مهم:** وب‌هوک‌های Discord موجود در تاریخچهٔ قبلی ریپو باید در Discord تعویض/ابطال شوند؛ حذف آن‌ها از نسخهٔ جدید، تاریخچهٔ قبلی را پاک نمی‌کند.
+
+## دیتابیس و لاگ‌ها
+
+- `admin_bans`: بن‌های منو؛ زمان انقضا Unix seconds است. مهاجرت، مقادیر قدیمی DATETIME و millisecond را تبدیل می‌کند.
+- `admin_warnings`: اخطارها.
+- `admin_logs`: عملیات منو.
+- `prp_admin_logs`: لاگ سیستم اصلی؛ عملیات منو نیز در آن ثبت می‌شوند، اما در نمایش پنل تکرار نمی‌شوند.
+- `admin_duty_sessions`: زمان حضور استاف در پنل.
+
+جداول قدیمی حذف نمی‌شوند. قبل از ارتقا بکاپ بگیرید. `sql/adminmenu.sql` برای نصب دستی است؛ مهاجرت جدول‌های موجود در زمان شروع انجام می‌شود.
+
+## تست‌ها
+
+تست‌ها در پوشهٔ `tests` در ریشهٔ ریپو قرار دارند. آن‌ها syntax Lua، رتبه‌ها، دسترسی‌ها، بن/اخطار، spectate، اسکرین‌شات و یکپارچگی NUI را بررسی می‌کنند. برای اجرای واقعی FiveM/ESX و دیتابیس، سرور بازی لازم است؛ تست‌ها جایگزین تست روی سرور نیستند.

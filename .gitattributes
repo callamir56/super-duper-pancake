@@ -1,0 +1,6 @@
+*.lua whitespace=cr-at-eol
+*.css whitespace=cr-at-eol
+*.html whitespace=cr-at-eol
+*.js whitespace=cr-at-eol
+*.json whitespace=cr-at-eol
+*.sql whitespace=cr-at-eol
