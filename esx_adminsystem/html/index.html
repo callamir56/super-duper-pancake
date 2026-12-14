@@ -63,7 +63,7 @@
         </div>
         <div v-if="showAnnouncementReceive" class="announcement-banner">
             <div class="announcement-banner-inner">
-                <i class="fas fa-bullhorn" style="font-size:32px;color:#3B82F6;margin-right:18px;"></i>
+                <i class="fas fa-bullhorn" style="font-size:32px;color:var(--accent);margin-right:18px;"></i>
                 <div style="flex:1;text-align:center;">
                     <div style="font-size:22px;font-weight:800;color:white;margin-bottom:4px;letter-spacing:0.3px;">{{
                         announcementData.text }}</div>
@@ -284,11 +284,11 @@
                                 </div>
                                 <div class="dash-card" style="flex:1; display:flex; flex-direction:column; overflow:hidden;">
                                     <div class="dash-card-header" style="flex:0 0 auto;">
-                                        <h3><i class="fas fa-user-plus" style="color:#3B82F6;margin-right:6px;"></i>{{ t('ui_new_arrivals') }}</h3>
+                                        <h3><i class="fas fa-user-plus" style="color:var(--accent);margin-right:6px;"></i>{{ t('ui_new_arrivals') }}</h3>
                                     </div>
                                     <div class="lb-list" style="flex:1; overflow-y:auto; display:flex; flex-direction:column;">
                                          <div v-for="(p, i) in analytics.topPlayers.newest" :key="'new'+i" class="lb-row" style="cursor:pointer; flex: 0 0 auto;" :style="i < 5 ? {flex: '1 0 auto', minHeight: '36px'} : {}" @click="goToPlayerProfile(p.serverId, p.identifier)">
-                                            <div class="lb-rank" style="background:rgba(59,130,246,0.1);color:#3B82F6;font-size:10px;"><i class="fas fa-user"></i></div>
+                                            <div class="lb-rank" style="background:rgba(var(--accent-rgb),0.1);color:var(--accent);font-size:10px;"><i class="fas fa-user"></i></div>
                                             <div class="lb-info">
                                                 <div class="lb-name">{{ p.name }} <span v-if="p.serverId" style="font-size:10px;color:#10B981;margin-left:4px;"><i class="fas fa-circle"></i></span></div>
                                                 <div class="lb-meta" style="color:#94A3B8;">{{ t('ui_welcome') }}</div>
@@ -310,7 +310,7 @@
                                             <div :style="{
                                                 width: (job.count / (analytics.jobStats[0] ? analytics.jobStats[0].count : 1) * 100) + '%', 
                                                 height: '100%', 
-                                                background: i < 5 ? ['#10B981', '#3B82F6', '#F59E0B', '#EF4444', '#8B5CF6'][i] : '#6B7280',
+                                                background: i < 5 ? ['#10B981', 'var(--accent)', '#F59E0B', '#EF4444', 'var(--purple)'][i] : '#6B7280',
                                                 borderRadius: '6px',
                                                 transition: 'width 0.5s ease'
                                             }"></div>
@@ -344,7 +344,7 @@
                                     </div>
                                 </div>
                                 <div class="dash-card" style="flex:0 0 auto; padding:15px;">
-                                    <h3 style="font-size:14px; margin-bottom:15px;"><i class="fas fa-calendar-week" style="color:#8B5CF6;margin-right:6px;"></i>{{ t('ui_weekly_stats') }}</h3>
+                                    <h3 style="font-size:14px; margin-bottom:15px;"><i class="fas fa-calendar-week" style="color:var(--purple);margin-right:6px;"></i>{{ t('ui_weekly_stats') }}</h3>
                                     <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; text-align:center;">
                                         <div style="background:rgba(239,68,68,0.1); border-radius:6px; padding:8px;">
                                             <div style="font-size:18px; color:#EF4444; font-weight:bold;">{{ analytics.weeklyStats.bans }}</div>
@@ -401,7 +401,7 @@
                                             <div class="bar-fill health" :style="{width: Math.max(0, p.health - 100) + '%', background:'#10B981', height:'100%'}"></div>
                                         </div>
                                         <div v-if="p.armor > 0" class="bar-bg" style="background:rgba(255,255,255,0.1);height:3px;border-radius:2px;overflow:hidden;">
-                                            <div class="bar-fill armor" :style="{width: p.armor + '%', background:'#3B82F6', height:'100%'}"></div>
+                                            <div class="bar-fill armor" :style="{width: p.armor + '%', background:'var(--purple)', height:'100%'}"></div>
                                         </div>
                                     </div>
                                 </div>
@@ -438,7 +438,7 @@
                                                     <span class="pp-bar-value">{{ Math.max(0, (selectedPlayer.health || 200) - 100) }}</span>
                                                 </div>
                                                 <div class="pp-bar-row">
-                                                    <span class="pp-bar-label"><i class="fas fa-shield-alt" style="color:#3B82F6;"></i></span>
+                                                    <span class="pp-bar-label"><i class="fas fa-shield-alt" style="color:var(--purple);"></i></span>
                                                     <div class="pp-bar-track"><div class="pp-bar-fill armor" :style="{width: (selectedPlayer.armor || 0) + '%'}"></div></div>
                                                     <span class="pp-bar-value">{{ selectedPlayer.armor || 0 }}</span>
                                                 </div>
@@ -715,7 +715,7 @@
                                             <div class="pp-section-title"><i class="fas fa-wallet"></i> {{ t('ui_economy') }}</div>
                                             <div class="pp-info-list" style="display:flex; flex-direction:column; gap:6px;">
                                                 <div class="pp-info-item" v-if="!selectedOfflinePlayer.playerInfoFields || selectedOfflinePlayer.playerInfoFields.cash"><span style="font-size:12px;">{{ t('ui_cash') }}</span><strong style="font-size:14px; color:#6EE7B7;">&#36;{{ formatNumber(selectedOfflinePlayer.money || 0) }}</strong></div>
-                                                <div class="pp-info-item" v-if="!selectedOfflinePlayer.playerInfoFields || selectedOfflinePlayer.playerInfoFields.bank"><span style="font-size:12px;">{{ t('ui_bank') }}</span><strong style="font-size:14px; color:#93C5FD;">&#36;{{ formatNumber(selectedOfflinePlayer.bank || 0) }}</strong></div>
+                                                <div class="pp-info-item" v-if="!selectedOfflinePlayer.playerInfoFields || selectedOfflinePlayer.playerInfoFields.bank"><span style="font-size:12px;">{{ t('ui_bank') }}</span><strong style="font-size:14px; color:var(--purple-light);">&#36;{{ formatNumber(selectedOfflinePlayer.bank || 0) }}</strong></div>
                                                 <div class="pp-info-item" v-if="!selectedOfflinePlayer.playerInfoFields || selectedOfflinePlayer.playerInfoFields.black_money"><span style="font-size:12px;">{{ t('ui_black_money') }}</span><strong style="font-size:14px; color:#FCA5A5;">&#36;{{ formatNumber(selectedOfflinePlayer.blackMoney || 0) }}</strong></div>
                                             </div>
                                             <div class="pp-info-item" style="border-top:1px solid rgba(255,255,255,0.05); padding-top:6px; margin-top:2px;">
@@ -755,7 +755,7 @@
                                                     <div style="font-size:9px; color:var(--text-muted);">BANS</div>
                                                     <div style="font-size:16px; font-weight:800; color:var(--danger);">{{ selectedOfflinePlayer.bansCount || 0 }}</div>
                                                 </div>
-                                                <div style="flex:1; background:rgba(59,130,246,0.05); padding:8px; border-radius:6px; text-align:center; border:1px solid rgba(59,130,246,0.1);">
+                                                <div style="flex:1; background:rgba(var(--accent-rgb),0.05); padding:8px; border-radius:6px; text-align:center; border:1px solid rgba(var(--accent-rgb),0.1);">
                                                     <div style="font-size:9px; color:var(--text-muted);">VEHICLES</div>
                                                     <div style="font-size:16px; font-weight:800; color:var(--accent-light);">{{ selectedOfflinePlayer.vehiclesCount || 0 }}</div>
                                                 </div>
@@ -946,7 +946,7 @@
                         <div class="staff-chat-container">
                             <div class="staff-chat-messages" ref="chatMessages">
                                 <div v-for="(msg, i) in staffMessages" :key="i" class="staff-msg">
-                                    <div class="msg-avatar" :style="{background: msg.avatar ? 'transparent' : (msg.color || 'linear-gradient(135deg,#3B82F6,#8B5CF6)')}">
+                                    <div class="msg-avatar" :style="{background: msg.avatar ? 'transparent' : (msg.color || 'linear-gradient(135deg,var(--accent-dark),var(--purple-dark))')}">
                                         <img v-if="msg.avatar" :src="msg.avatar" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" />
                                         <span v-else>{{ msg.name ? msg.name.charAt(0).toUpperCase() : 'A' }}</span>
                                     </div>
@@ -1154,7 +1154,7 @@
                 <h3><i class="fas fa-plus-circle"></i> {{ t('ui_give_item') }}</h3>
                 <div class="form-group"><input class="input-field w-full mb-2" v-model="itemSearch" :placeholder="t('ui_search_item')" /></div>
                 <div class="item-list-container" style="height:200px;overflow-y:auto;background:rgba(0,0,0,0.2);border-radius:6px;padding:4px;margin-bottom:12px;">
-                    <div v-for="(item, index) in filteredAllItems" :key="item.name + '-' + index" @click="selectItem(item)" class="item-list-row" :style="actionForm.itemName === item.name ? 'background:rgba(59,130,246,0.15);border:1px solid rgba(59,130,246,0.3);' : ''" style="display:flex;align-items:center;gap:8px;padding:6px 8px;cursor:pointer;border-radius:6px;border:1px solid transparent;transition:all 0.15s ease;margin-bottom:2px;">
+                    <div v-for="(item, index) in filteredAllItems" :key="item.name + '-' + index" @click="selectItem(item)" class="item-list-row" :class="{ selected: actionForm.itemName === item.name }" style="display:flex;align-items:center;gap:8px;padding:6px 8px;cursor:pointer;border-radius:6px;border:1px solid transparent;transition:all 0.15s ease;margin-bottom:2px;">
                         <img v-if="item.image" :src="item.image" style="width:32px;height:32px;object-fit:contain;" />
                         <div style="flex:1;">
                             <div style="font-weight:600;font-size:13px;color:white;">{{ item.label }}</div>
@@ -1286,7 +1286,7 @@
                 <h3><i class="fas fa-box"></i> {{ t('ui_add_item') }}</h3>
                 <div class="form-group"><input class="input-field w-full mb-2" v-model="offlineItemSearch" :placeholder="t('ui_search_item')" /></div>
                 <div class="item-list-container" style="height:200px;overflow-y:auto;background:rgba(0,0,0,0.2);border-radius:6px;padding:4px;margin-bottom:12px;">
-                    <div v-for="item in filteredOfflineAllItems" :key="item.name" @click="selectOfflineItem(item)" class="item-list-row" :style="offlineActionForm.itemName === item.name ? 'background:rgba(59,130,246,0.15);border:1px solid rgba(59,130,246,0.3);' : ''" style="display:flex;align-items:center;gap:8px;padding:6px 8px;cursor:pointer;border-radius:6px;border:1px solid transparent;transition:all 0.15s ease;margin-bottom:2px;">
+                    <div v-for="item in filteredOfflineAllItems" :key="item.name" @click="selectOfflineItem(item)" class="item-list-row" :class="{ selected: offlineActionForm.itemName === item.name }" style="display:flex;align-items:center;gap:8px;padding:6px 8px;cursor:pointer;border-radius:6px;border:1px solid transparent;transition:all 0.15s ease;margin-bottom:2px;">
                         <img v-if="item.image" :src="item.image" style="width:32px;height:32px;object-fit:contain;" />
                         <div style="flex:1;">
                             <div style="font-weight:600;font-size:13px;color:white;">{{ item.label }}</div>
@@ -1319,7 +1319,7 @@
                 </div>
                 <div class="modal-actions">
                     <button class="btn-action btn-ghost" @click="offlineActionModal = null">{{ t('ui_cancel') }}</button>
-                    <button class="btn-action btn-ghost" style="color: #60a5fa; border-color: rgba(96, 165, 250, 0.3);" @click="getAdminPos"><i class="fas fa-crosshairs"></i> {{ t('ui_get_my_pos') }}</button>
+                    <button class="btn-action btn-ghost" style="color: var(--accent-light); border-color: rgba(var(--accent-rgb),0.3);" @click="getAdminPos"><i class="fas fa-crosshairs"></i> {{ t('ui_get_my_pos') }}</button>
                     <button class="btn-action btn-primary" @click="offlineDoSetPos">{{ t('ui_update') }}</button>
                 </div>
             </div>
@@ -1338,7 +1338,7 @@
     <div id="controls-overlay"
         style="display:none; position:fixed; bottom:28px; left:50%; transform:translateX(-50%); z-index:99999; pointer-events:none;">
         <div
-            style="background:linear-gradient(135deg, rgba(15,20,35,0.95), rgba(10,14,28,0.97)); border:1px solid rgba(59,130,246,0.15); border-radius:12px; padding:12px 20px; display:flex; align-items:center; gap:20px; font-family:'Inter','Segoe UI',sans-serif; box-shadow:0 8px 32px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.04);">
+            style="background:linear-gradient(135deg, rgba(15,20,35,0.95), rgba(10,14,28,0.97)); border:1px solid rgba(var(--purple-rgb),0.22); border-radius:12px; padding:12px 20px; display:flex; align-items:center; gap:20px; font-family:'Inter','Segoe UI',sans-serif; box-shadow:0 8px 32px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.04);">
             <div id="controls-overlay-mode"
                 style="font-size:12px; font-weight:700; letter-spacing:0.5px; display:flex; align-items:center; gap:6px; white-space:nowrap;">
             </div>

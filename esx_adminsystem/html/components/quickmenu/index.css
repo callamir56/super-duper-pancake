@@ -30,7 +30,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), 0 0 12px rgba(59, 130, 246, 0.06);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), 0 0 12px rgba(var(--purple-rgb), 0.10);
 }
 .qm-header-title {
     display: flex;
@@ -46,6 +46,9 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.19), rgba(var(--purple-rgb), 0.14));
+    border: 1px solid rgba(var(--accent-rgb), 0.30);
+    box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.12);
 }
 .qm-header-title .logo img {
     width: 100%;
@@ -89,7 +92,7 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: clamp(6px, 0.5vw, 10px);
-    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), 0 0 12px rgba(59, 130, 246, 0.06);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), 0 0 12px rgba(var(--purple-rgb), 0.10);
 }
 .qm-action-btn {
     display: flex;
@@ -106,9 +109,9 @@
 }
 .qm-action-btn:hover {
     background: var(--bg-card-hover);
-    border-color: rgba(59, 130, 246, 0.25);
+    border-color: rgba(var(--accent-rgb), 0.25);
     transform: translateY(-2px);
-    box-shadow: 0 4px 16px rgba(59, 130, 246, 0.1);
+    box-shadow: 0 4px 16px rgba(var(--accent-rgb), 0.1);
 }
 .qm-action-btn .icon {
     width: clamp(30px, 2.2vw, 38px);
@@ -120,8 +123,8 @@
     font-size: clamp(13px, 1vw, 16px);
 }
 .qm-action-btn .icon.blue {
-    background: rgba(59, 130, 246, 0.12);
-    color: #60A5FA;
+    background: rgba(var(--accent-rgb), 0.12);
+    color: var(--accent-light);
 }
 .qm-action-btn .icon.green {
     background: rgba(16, 185, 129, 0.12);
@@ -136,8 +139,8 @@
     color: #FCD34D;
 }
 .qm-action-btn .icon.purple {
-    background: rgba(139, 92, 246, 0.12);
-    color: #C4B5FD;
+    background: rgba(var(--purple-rgb), 0.12);
+    color: var(--purple-light);
 }
 .qm-action-btn .icon.cyan {
     background: rgba(6, 182, 212, 0.12);
@@ -180,13 +183,13 @@
 }
 .qm-id-popup {
     background: linear-gradient(145deg, #0d1222, #151d30);
-    border: 1px solid rgba(59, 130, 246, 0.2);
+    border: 1px solid rgba(var(--purple-rgb), 0.25);
     border-radius: var(--radius-lg);
     padding: clamp(14px, 1.2vw, 20px);
     animation: scaleIn 0.25s ease;
     width: 90%;
     max-width: 280px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 16px rgba(59, 130, 246, 0.08);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 16px rgba(var(--purple-rgb), 0.12);
 }
 .qm-id-popup h3 {
     font-size: clamp(11px, 0.8vw, 13px);
@@ -211,7 +214,7 @@
     width: clamp(36px, 2.8vw, 44px);
     height: clamp(36px, 2.8vw, 44px);
     border-radius: var(--radius-sm);
-    background: linear-gradient(135deg, #3B82F6, #8B5CF6);
+    background: linear-gradient(135deg, var(--accent-dark), var(--purple-dark));
     display: flex;
     align-items: center;
     justify-content: center;

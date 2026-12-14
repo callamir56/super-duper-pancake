@@ -106,6 +106,7 @@ var vuexstore = Vuex.createStore({
         setConsoleLogs(state, v) { state.consoleLogs = Array.isArray(v) ? v : []; },
         addConsoleLog(state, v) {
             var formatted = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\^([0-9])/g, (match, colorCode) => {
+                // FiveM console color codes retain their native palette.
                 var colors = ['#F0F0F0', '#EF4444', '#10B981', '#F59E0B', '#3B82F6', '#6366F1', '#8B5CF6', '#F0F0F0', '#9CA3AF', '#DB2777'];
                 return '</span><span style="color:' + (colors[parseInt(colorCode)] || '#F0F0F0') + '">';
             });
@@ -195,7 +196,7 @@ var AdminPanel = {
             }
             var p1 = bans;
             var p2 = p1 + kicks;
-            return { background: 'conic-gradient(#EF4444 0% ' + p1 + '%, #8B5CF6 ' + p1 + '% ' + p2 + '%, #06B6D4 ' + p2 + '% 100%)' };
+            return { background: 'conic-gradient(#EF4444 0% ' + p1 + '%, var(--purple) ' + p1 + '% ' + p2 + '%, #06B6D4 ' + p2 + '% 100%)' };
         },
         capacityRingStyle() {
             var online = this.onlineCount || 0;
@@ -523,7 +524,7 @@ var AdminPanel = {
             var total = jobs.reduce(function (a, b) { return a + b.count; }, 0);
             var gradients = [];
             var current = 0;
-            var colors = ['#10B981', '#3B82F6', '#F59E0B', '#EF4444', '#8B5CF6'];
+            var colors = ['#10B981', 'var(--accent)', '#F59E0B', '#EF4444', 'var(--purple)'];
             for (var i = 0; i < jobs.length; i++) {
                 var job = jobs[i];
                 var start = (current / total) * 100;
@@ -541,7 +542,7 @@ var AdminPanel = {
         jobLegend() {
             var jobs = this.analytics.jobStats || [];
             var total = jobs.reduce(function (a, b) { return a + b.count; }, 0);
-            var colors = ['#10B981', '#3B82F6', '#F59E0B', '#EF4444', '#8B5CF6'];
+            var colors = ['#10B981', 'var(--accent)', '#F59E0B', '#EF4444', 'var(--purple)'];
             return jobs.map(function (j, i) {
                 return {
                     name: j.name,
@@ -1138,12 +1139,14 @@ var AdminPanel = {
             return ts;
         },
         getAdminColor(group) {
-            var colors = { admin: '#3B82F6', superadmin: '#8B5CF6', developer: '#EF4444' };
-            return colors[group] || '#3B82F6';
+            var colors = { admin: 'var(--accent-button)', superadmin: 'var(--purple-dark)', developer: '#EF4444' };
+            return colors[group] || 'var(--accent-button)';
         },
         getLogIconStyle(category) {
-            var colors = { ban: '#EF4444', kick: '#F59E0B', teleport: '#3B82F6', spawn: '#8B5CF6', kill: '#EF4444', heal: '#10B981', revive: '#06B6D4', spectate: '#6366F1', vehicle: '#F59E0B', inventory: '#8B5CF6', announcement: '#3B82F6', freeze: '#06B6D4', money: '#10B981', item: '#F59E0B', job: '#8B5CF6', group: '#6366F1', weather: '#06B6D4', report: '#F59E0B', dm: '#3B82F6' };
-            var c = colors[category] || '#3B82F6';
+            var colors = { ban: '#EF4444', kick: '#F59E0B', teleport: 'accent', spawn: 'purple', kill: '#EF4444', heal: '#10B981', revive: '#06B6D4', spectate: 'purple', vehicle: '#F59E0B', inventory: 'purple', announcement: 'accent', freeze: '#06B6D4', money: '#10B981', item: '#F59E0B', job: 'purple', group: 'purple', weather: '#06B6D4', report: '#F59E0B', dm: 'accent' };
+            var c = colors[category] || 'accent';
+            if (c === 'accent') return 'background:rgba(var(--accent-rgb),0.1);color:var(--accent-light)';
+            if (c === 'purple') return 'background:rgba(var(--purple-rgb),0.1);color:var(--purple-light)';
             return 'background:' + c + '1a;color:' + c;
         },
         getLogIcon(category) {
@@ -1208,6 +1211,7 @@ var AdminPanel = {
         formatColor(text) {
             if (!text) return '';
             var formatted = text.replace(/\^([0-9])/g, (match, colorCode) => {
+                // FiveM console color codes retain their native palette.
                 var colors = ['#F0F0F0', '#EF4444', '#10B981', '#F59E0B', '#3B82F6', '#6366F1', '#8B5CF6', '#F0F0F0', '#9CA3AF', '#DB2777'];
                 return '</span><span style="color:' + (colors[parseInt(colorCode)] || '#F0F0F0') + '">';
             });
@@ -1426,19 +1430,19 @@ window.addEventListener('message', function (event) {
                 if (!el || !modeEl || !keysEl) return;
                 el.style.display = 'block';
                 var kbd = function (key, accent) {
-                    var bg = accent ? 'rgba(239,68,68,0.2)' : 'rgba(59,130,246,0.15)';
-                    var clr = accent ? '#FCA5A5' : '#93C5FD';
-                    var border = accent ? 'rgba(239,68,68,0.3)' : 'rgba(59,130,246,0.25)';
+                    var bg = accent ? 'rgba(239,68,68,0.2)' : 'rgba(var(--accent-rgb),0.15)';
+                    var clr = accent ? '#FCA5A5' : 'var(--accent-light)';
+                    var border = accent ? 'rgba(239,68,68,0.3)' : 'rgba(var(--accent-rgb),0.25)';
                     return '<kbd style="background:' + bg + ';padding:3px 8px;border-radius:5px;font-size:10px;font-weight:600;color:' + clr + ';border:1px solid ' + border + ';font-family:inherit;">' + key + '</kbd>';
                 };
                 var item = function (key, label, accent) {
                     return '<span style="display:flex;align-items:center;gap:5px;white-space:nowrap;">' + kbd(key, accent) + ' <span style="color:rgba(255,255,255,0.55);font-size:11px;">' + label + '</span></span>';
                 };
                 if (payload.mode === 'spectate') {
-                    modeEl.innerHTML = '<i class="fas fa-eye" style="color:#60A5FA;"></i> <span style="color:#60A5FA;">SPECTATING</span>' + (payload.targetId ? ' <span style="color:rgba(255,255,255,0.4);font-weight:400;">ID: ' + payload.targetId + '</span>' : '');
+                    modeEl.innerHTML = '<i class="fas fa-eye" style="color:var(--accent-light);"></i> <span style="color:var(--accent-light);">SPECTATING</span>' + (payload.targetId ? ' <span style="color:rgba(255,255,255,0.4);font-weight:400;">ID: ' + payload.targetId + '</span>' : '');
                     keysEl.innerHTML = item('\u2190', 'Prev') + item('\u2192', 'Next') + item('Backspace', 'Exit', true);
                 } else if (payload.mode === 'noclip') {
-                    modeEl.innerHTML = '<i class="fas fa-ghost" style="color:#A78BFA;"></i> <span style="color:#A78BFA;">NOCLIP</span>';
+                    modeEl.innerHTML = '<i class="fas fa-ghost" style="color:var(--purple-light);"></i> <span style="color:var(--purple-light);">NOCLIP</span>';
                     keysEl.innerHTML = item('W A S D', 'Move') + item('E / Q', 'Up / Down') + item('Shift', 'Speed') + item('Backspace', 'Exit', true);
                 }
             })();
