@@ -24,10 +24,26 @@ class Integration(unittest.TestCase):
         cls.lua.execute("Config.AdminLogConsole = false; Test.readyNow()")
 
     def setUp(self):
-        self.lua.execute("Test.reset(); Config.OwnerIdentifiers = {}; Config.Menu.AdminIdentifiers = {}; Test.resources = {}; Test.players[3].group = 'user'; Test.buckets[2] = 0; for _,p in pairs(Test.players) do p.coords = nil end")
+        self.lua.execute("for _, id in ipairs({1,2,3,4,5}) do Test.emit('playerDropped', id) end; Test.reset(); Config.OwnerIdentifiers = {}; Config.Menu.AdminIdentifiers = {}; Config.Menu.AdminDutyCheck = nil; Test.resources = {}; Test.players[1].group = 'founder'; Test.players[2].group = 'admin'; Test.players[3].group = 'user'; Test.players[4].group = 'user'; Test.players[5].group = 'helper'; Test.buckets[2] = 0; for _,p in pairs(Test.players) do p.coords = nil end")
 
     def evaluate(self, code):
         return self.__class__.lua.eval(code)
+
+    def on_duty(self, *ids):
+        for source in ids:
+            self.__class__.lua.execute(f"Test.commands.aa({source}, {{}})")
+
+    def menu_duty(self, source=2):
+        self.__class__.lua.execute(f"Test.players[{source}].group = 'director'")
+        self.on_duty(source)
+
+    def client_runtime(self):
+        runtime = LuaRuntime(unpack_returned_tuples=True)
+        runtime.execute((ROOT / 'tests/mock_server.lua').read_text())
+        runtime.execute("IsDuplicityVersion = function() return false end; Test.nui = {}; Test.serverEvents = {}; Test.nuiMessages = {}; RegisterNUICallback = function(name, cb) Test.nui[name] = cb end; ESX.GetPlayerData = function() return {} end")
+        for relative in ['config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua', 'client/main.lua', 'menu/client/main.lua']:
+            runtime.execute((RESOURCE / relative).read_text())
+        return runtime
 
     def test_all_lua_files_parse(self):
         for file in RESOURCE.rglob('*.lua'):
@@ -37,6 +53,10 @@ class Integration(unittest.TestCase):
     def test_rank_aliases_and_permissions(self):
         self.assertTrue(self.evaluate("AdminSystem.IsStaffGroup('helper')"))
         self.assertFalse(self.evaluate("AdminSystem.IsStaffGroup('user')"))
+        self.assertFalse(self.evaluate("AdminSystem.CanAccessMenu('administrator')"))
+        self.assertTrue(self.evaluate("AdminSystem.CanAccessMenu('director')"))
+        self.assertTrue(self.evaluate("AdminSystem.CanAccessMenu('leaddeveloper')"))
+        self.assertTrue(self.evaluate("AdminSystem.CanAccessMenu('founder')"))
         self.assertEqual(self.evaluate("AdminSystem.ResolveGroup('developer')"), 'administrator')
         self.assertTrue(self.evaluate("AdminSystem.GetMenuPermissions('helper').noclip"))
         self.assertFalse(self.evaluate("AdminSystem.GetMenuPermissions('helper').ban == true"))
@@ -59,12 +79,14 @@ class Integration(unittest.TestCase):
         self.assertFalse(self.evaluate("AdminSystem.GetMenuPermissions('founder', {'license:explicit'}).set_group == true"))
 
     def test_unauthorized_ban_and_invalid_target_are_rejected(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:ban', 3, 2, 3600, 'test')")
         self.assertIsNone(self.evaluate("Test.hasQuery('INSERT INTO admin_bans')"))
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:ban', 2, 999, 3600, 'test')")
         self.assertIsNone(self.evaluate("Test.hasQuery('INSERT INTO admin_bans')"))
 
     def test_ban_uses_unix_expiry_and_stable_identifier(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:ban', 2, 3, 3600, 'test reason')")
         query = self.evaluate("Test.hasQuery('INSERT INTO admin_bans')")
         self.assertIsNotNone(query)
@@ -80,10 +102,12 @@ class Integration(unittest.TestCase):
         self.assertIsNone(self.evaluate('Test.deferrals.done'))
 
     def test_offline_mutation_rejects_online_identifier(self):
+        self.on_duty(1)
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:offlineWarn', 1, 'char1:account3', 'warning')")
         self.assertIsNone(self.evaluate("Test.hasQuery('INSERT INTO admin_warnings')"))
 
     def test_unban_marks_record_and_rejects_invalid_id(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:unban', 2, 0)")
         self.assertIsNone(self.evaluate("Test.hasQuery('UPDATE admin_bans')"))
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:unban', 2, 12)")
@@ -93,6 +117,8 @@ class Integration(unittest.TestCase):
         self.assertIsNotNone(query['params'][2])
 
     def test_lower_staff_cannot_kick_or_ban_higher_staff(self):
+        self.on_duty(5)
+        self.menu_duty()
         self.__class__.lua.execute("Test.commands.kick(5, {'1', 'test'})")
         self.assertEqual(self.evaluate('Test.lastError'), 'You cannot kick a player of equal or higher rank')
         self.assertEqual(self.evaluate('#Test.drops'), 0)
@@ -100,12 +126,14 @@ class Integration(unittest.TestCase):
         self.assertIsNone(self.evaluate("Test.hasQuery('INSERT INTO admin_bans')"))
 
     def test_warnings_use_dedicated_table(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:warn', 2, 3, 'warning')")
         query = self.evaluate("Test.hasQuery('INSERT INTO admin_warnings')")
         self.assertIsNotNone(query)
         self.assertEqual(query['params'][1], 'char1:account3')
 
     def test_spectate_bucket_is_restricted_and_restored(self):
+        self.menu_duty()
         data = self.evaluate("Test.call('esx_adminsystem:menu:getCoords', 2, 3)")
         self.assertEqual(data['bucket'], 7)
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:setPlayerBucket', 2, 99)")
@@ -116,6 +144,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate('Test.buckets[2]'), 0)
 
     def test_screenshot_requires_target_response(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.resources.screencapture = 'started'; Test.emit('esx_adminsystem:menu:requestScreenshot', 2, 3)")
         request = self.evaluate("Test.lastEvent('esx_adminsystem:menu:captureScreenshot', 3)")
         self.assertIsNotNone(request)
@@ -127,22 +156,26 @@ class Integration(unittest.TestCase):
         self.assertEqual(response['data'][1], 'data:image/webp;base64,abc')
 
     def test_appearance_rejects_malformed_target_data(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:requestAppearance', 2, 3); Test.emit('esx_adminsystem:menu:returnAppearance', 3, 2, {model='invalid'})")
         self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:menu:receiveAppearance', 2).data[1]"))
 
     def test_screenshot_rejects_external_urls_and_times_out(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.resources.screencapture = 'started'; Test.emit('esx_adminsystem:menu:requestScreenshot', 2, 3); Test.emit('esx_adminsystem:menu:returnScreenshot', 3, 2, 'https://example.invalid/tracker')")
         self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:menu:receiveScreenshot', 2).data[1]"))
         self.__class__.lua.execute("Test.reset(); Test.emit('esx_adminsystem:menu:requestScreenshot', 2, 3); Test.runTimers()")
         self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:menu:receiveScreenshot', 2).data[1]"))
 
     def test_missing_screenshot_resource_reports_failure(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:requestScreenshot', 2, 3)")
         response = self.evaluate("Test.lastEvent('esx_adminsystem:menu:receiveScreenshot', 2)")
         self.assertIsNotNone(response)
         self.assertFalse(response['data'][1])
 
     def test_logs_merge_menu_and_core_commands_without_duplicates(self):
+        self.menu_duty()
         self.__class__.lua.execute("Test.fixture('SELECT * FROM admin_logs', {{id=1, action='ban', category='moderation', timestamp='2026-01-01'}}); Test.fixture('FROM prp_admin_logs', {{id=2, admin_name='Founder', title='/goto', message='test', created_at='2026-01-02'}})")
         logs = self.evaluate("Test.call('esx_adminsystem:menu:getLogs', 2)")
         self.assertEqual(len(logs), 2)
@@ -151,18 +184,19 @@ class Integration(unittest.TestCase):
         self.assertEqual(logs[2]['action'], 'ban')
 
     def test_client_registers_commands_and_nui_callbacks(self):
-        runtime = LuaRuntime(unpack_returned_tuples=True)
-        runtime.execute((ROOT / 'tests/mock_server.lua').read_text())
-        runtime.execute("IsDuplicityVersion = function() return false end; Test.nui = {}; RegisterNUICallback = function(name, cb) Test.nui[name] = cb end; RegisterKeyMapping = function() end; ESX.GetPlayerData = function() return {} end")
-        for relative in ['config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua', 'client/main.lua', 'menu/client/main.lua']:
-            runtime.execute((RESOURCE / relative).read_text())
+        runtime = self.client_runtime()
         self.assertIsNotNone(runtime.eval('Test.commands.amenu'))
         self.assertIsNotNone(runtime.eval('Test.commands.amenuquick'))
         self.assertIsNotNone(runtime.eval('Test.commands.adminmenu'))
+        self.assertIsNotNone(runtime.eval('Test.commands.amenu_f9'))
+        self.assertEqual(runtime.eval('Test.keyMappings.amenu_f9'), 'F9')
+        self.assertEqual(runtime.eval('Test.keyMappings.amenu'), 'DELETE')
+        self.assertEqual(runtime.eval('Test.keyMappings.amenuquick'), 'F10')
         self.assertIsNotNone(runtime.eval('Test.nui.quickAction'))
         self.assertIsNotNone(runtime.eval("Test.callbacks['esx_adminsystem:getVehicleProperties']"))
 
     def test_fix_defaults_to_self_and_supports_target_and_console(self):
+        self.on_duty(5)
         self.__class__.lua.execute("Test.vehicles[5] = 50; Test.seats[50] = 5; Test.commands.fix(5, {})")
         self.assertEqual(self.evaluate('Test.playerEvents[1].id'), 5)
         self.assertEqual(self.evaluate('Test.playerEvents[1].name'), 'esx_admin:vehRepair')
@@ -175,6 +209,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate('Test.lastError'), 'invalid_player_id')
 
     def test_fix_rejects_missing_vehicle_and_non_driver(self):
+        self.on_duty(5)
         self.__class__.lua.execute("Test.commands.fix(5, {})")
         self.assertEqual(self.evaluate('Test.lastError'), 'not_in_vehicle')
         self.__class__.lua.execute("Test.vehicles[5] = 50; Test.seats[50] = 3; Test.commands.fix(5, {})")
@@ -182,6 +217,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate('#Test.playerEvents'), 0)
 
     def test_kick_parses_multiline_reason_and_validates_id(self):
+        self.on_duty(5)
         self.__class__.lua.execute("Test.commands.kick(5, {'3', 'rule', 'violation'})")
         self.assertEqual(self.evaluate('Test.drops[1].id'), 3)
         self.assertEqual(self.evaluate('Test.drops[1].reason'), 'rule violation')
@@ -191,16 +227,19 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate('Test.lastError'), 'A reason is required')
 
     def test_command_aliases_log_only_once(self):
+        self.on_duty(5)
         self.__class__.lua.execute("Test.vehicles[5] = 50; Test.seats[50] = 5; Test.commands.repair(5, {}); local n=0; for _,q in ipairs(Test.queries) do if q.sql:find('INSERT INTO prp_admin_logs', 1, true) then n=n+1 end end; Test.commandLogCount=n")
         self.assertEqual(self.evaluate('Test.commandLogCount'), 1)
         self.assertEqual(self.evaluate("Test.hasQuery('INSERT INTO prp_admin_logs').params[6]"), '5')
 
     def test_giveweapon_default_ammo_and_inventory_fallback(self):
+        self.on_duty(1)
         self.__class__.lua.execute("Test.commands.giveweapon(1, {'3', 'pistol'})")
         self.assertEqual(self.evaluate('Test.players[3].weapon.name'), 'WEAPON_PISTOL')
         self.assertEqual(self.evaluate('Test.players[3].weapon.ammo'), 250)
 
     def test_framework_duplicates_are_replaced_without_esx_warnings(self):
+        self.on_duty(5)
         self.assertEqual(self.evaluate('#Test.esxWarnings'), 0)
         self.assertGreaterEqual(self.evaluate('Test.nativeRegistrations.fix'), 2)
         self.assertEqual(self.evaluate('Test.commandOwners.fix'), 'es_extended')
@@ -222,6 +261,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_console')
 
     def test_native_argument_validation_and_aliases(self):
+        self.on_duty(1, 5)
         self.__class__.lua.execute("Test.commands['goto'](5, {})")
         self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_argumentmismatch')
         self.__class__.lua.execute("Test.commands['goto'](5, {'999'})")
@@ -244,6 +284,167 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.evaluate("Test.lastSuggestion('/fix', -1).data[1]"), '/fix')
         self.__class__.lua.execute("Test.reset(); Test.emit('esx:playerLoaded', 5, 5, Test.players[5]); Test.runTimers()")
         self.assertEqual(self.evaluate("Test.lastSuggestion('/fix', 5).data[1]"), '/fix')
+
+    def test_duty_defaults_off_and_only_staff_can_toggle(self):
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(1)'))
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(5)'))
+        self.assertFalse(self.evaluate("Test.call('esx_adminsystem:menu:checkDuty', 1)"))
+        self.__class__.lua.execute("Test.commands.aa(3, {}); Test.commands.aa(0, {})")
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(3)'))
+        self.assertEqual(self.evaluate('Test.notifications[1].message'), 'admin_duty_staff_only')
+        self.assertEqual(self.evaluate('Test.lastError'), 'commanderror_console')
+        self.on_duty(1)
+        self.assertTrue(self.evaluate('AdminSystem.IsOnDuty(1)'))
+        self.assertTrue(self.evaluate("Test.call('esx_adminsystem:menu:checkDuty', 1)"))
+        self.assertEqual(self.evaluate('AdminsOnline[1].rank'), 'founder')
+        state = self.evaluate("Test.lastEvent('esx_adminsystem:duty:state', 1)")
+        self.assertTrue(state['data'][1])
+        self.assertTrue(state['data'][2])
+        self.assertEqual(self.evaluate("Test.lastEvent('admin:updateAdmins', -1).data[1][1].id"), 1)
+        self.on_duty(1)
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(1)'))
+        self.assertIsNone(self.evaluate('AdminsOnline[1]'))
+        self.assertIsNone(self.evaluate("Test.lastEvent('admin:updateAdmins', -1).data[1][1]"))
+        self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:duty:state', 1).data[1]"))
+
+    def test_admin_commands_require_duty_but_public_commands_work(self):
+        self.__class__.lua.execute("Test.commands.noclip(5, {}); Test.commands.testgroup(5, {}); Test.commands.clear(5, {}); Test.commands.cls(3, {})")
+        self.assertEqual(self.evaluate('Test.notifications[1].message'), 'admin_not_on_duty')
+        self.assertEqual(self.evaluate('Test.notifications[2].message'), 'admin_not_on_duty')
+        self.assertEqual(self.evaluate('#Test.playerEvents'), 2)
+        self.assertEqual(self.evaluate('Test.playerEvents[1].name'), 'chat:clear')
+        self.assertEqual(self.evaluate('Test.playerEvents[2].name'), 'chat:clear')
+        self.assertEqual(self.evaluate("(function() for _, p in ipairs(Test.prints) do if p:find('GROUP:', 1, true) then return true end end return false end)()"), False)
+        self.on_duty(5)
+        self.__class__.lua.execute("Test.commands.noclip(5, {}); Test.commands.testgroup(5, {})")
+        self.assertEqual(self.evaluate('Test.playerEvents[3].name'), 'esx_adminsystem:menu:toggleNoclip')
+        self.assertTrue(self.evaluate("(function() for _, p in ipairs(Test.prints) do if p:find('GROUP:', 1, true) then return true end end return false end)()"))
+
+    def test_menu_requires_director_and_duty_on_all_entry_points(self):
+        self.on_duty(2)
+        self.assertTrue(self.evaluate('AdminSystem.IsOnDuty(2)'))
+        self.assertFalse(self.evaluate('AdminSystem.IsMenuAllowed(2)'))
+        self.assertFalse(self.evaluate("Test.call('esx_adminsystem:menu:checkDuty', 2)"))
+        self.assertEqual(len(self.evaluate("Test.call('esx_adminsystem:menu:getMyPermissions', 2)")), 0)
+        self.assertEqual(len(self.evaluate("Test.call('esx_adminsystem:menu:getPlayers', 2)")), 0)
+        self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:ban', 2, 3, 3600, 'denied')")
+        self.assertIsNone(self.evaluate("Test.hasQuery('INSERT INTO admin_bans')"))
+        self.__class__.lua.execute("AdminSystem.SetPlayerGroup(2, 'director')")
+        self.assertTrue(self.evaluate('AdminSystem.IsMenuAllowed(2)'))
+        self.assertTrue(self.evaluate("Test.call('esx_adminsystem:menu:getMyPermissions', 2).ban"))
+        self.assertTrue(self.evaluate("Test.call('esx_adminsystem:menu:checkDuty', 2)"))
+        self.on_duty(2)
+        self.assertFalse(self.evaluate('AdminSystem.IsMenuAllowed(2)'))
+        self.assertFalse(self.evaluate("Test.call('esx_adminsystem:menu:checkDuty', 2)"))
+        self.assertEqual(len(self.evaluate("Test.call('esx_adminsystem:menu:getMyPermissions', 2)")), 0)
+        self.assertEqual(self.evaluate("Test.call('esx_adminsystem:menu:getMyGroup', 2)"), 'director')
+
+    def test_menu_events_cannot_spoof_duty_or_end_active_session(self):
+        self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:startDuty', 1)")
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(1)'))
+        self.assertIsNone(self.evaluate("Test.hasQuery('INSERT INTO admin_duty_sessions')"))
+        self.on_duty(1)
+        self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:endDuty', 1); Test.emit('esx_adminsystem:menu:startDuty', 1)")
+        self.assertTrue(self.evaluate('AdminSystem.IsOnDuty(1)'))
+        self.assertIsNone(self.evaluate("Test.hasQuery('UPDATE admin_duty_sessions')"))
+        self.assertEqual(self.evaluate("(function() local n=0; for _,q in ipairs(Test.queries) do if q.sql:find('INSERT INTO admin_duty_sessions', 1, true) then n=n+1 end end return n end)()"), 1)
+        self.on_duty(1)
+        self.assertIsNotNone(self.evaluate("Test.hasQuery('UPDATE admin_duty_sessions')"))
+
+    def test_duty_sessions_and_tags_end_on_disconnect(self):
+        self.on_duty(5)
+        query = self.evaluate("Test.hasQuery('INSERT INTO admin_duty_sessions')")
+        self.assertEqual(query['params'][1], 'char1:account5')
+        self.assertEqual(query['params'][3], 'helper')
+        self.assertIsNotNone(self.evaluate('AdminsOnline[5]'))
+        self.__class__.lua.execute("Test.emit('playerDropped', 5)")
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(5)'))
+        self.assertIsNone(self.evaluate('AdminsOnline[5]'))
+        self.assertIsNotNone(self.evaluate("Test.hasQuery('UPDATE admin_duty_sessions')"))
+
+    def test_spectate_bucket_restores_when_duty_is_disabled(self):
+        self.menu_duty()
+        self.assertEqual(self.evaluate("Test.call('esx_adminsystem:menu:getCoords', 2, 3).bucket"), 7)
+        self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:setPlayerBucket', 2, 7)")
+        self.assertEqual(self.evaluate('Test.buckets[2]'), 7)
+        self.on_duty(2)
+        self.assertEqual(self.evaluate('Test.buckets[2]'), 0)
+        self.__class__.lua.execute("Test.emit('esx_adminsystem:menu:setPlayerBucket', 2, 7)")
+        self.assertEqual(self.evaluate('Test.buckets[2]'), 0)
+        self.assertIsNone(self.evaluate("Test.call('esx_adminsystem:menu:getCoords', 2, 3)"))
+
+    def test_demotion_revokes_menu_and_duty_as_appropriate(self):
+        self.menu_duty()
+        self.__class__.lua.execute("AdminSystem.SetPlayerGroup(2, 'helper')")
+        self.assertTrue(self.evaluate('AdminSystem.IsOnDuty(2)'))
+        self.assertFalse(self.evaluate('AdminSystem.IsMenuAllowed(2)'))
+        self.assertEqual(self.evaluate('AdminsOnline[2].rank'), 'helper')
+        self.__class__.lua.execute("AdminSystem.SetPlayerGroup(2, 'user')")
+        self.assertFalse(self.evaluate('AdminSystem.IsOnDuty(2)'))
+        self.assertFalse(self.evaluate('AdminSystem.IsMenuAllowed(2)'))
+        self.assertIsNone(self.evaluate('AdminsOnline[2]'))
+        self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:duty:state', 2).data[1]"))
+
+    def test_sync_sends_current_tags_and_own_duty_only(self):
+        self.on_duty(1)
+        self.__class__.lua.execute("Test.emit('esx_adminsystem:duty:sync', 3)")
+        self.assertEqual(self.evaluate("Test.lastEvent('admin:updateAdmins', 3).data[1][1].id"), 1)
+        self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:duty:state', 3).data[1]"))
+        self.assertFalse(self.evaluate("Test.lastEvent('esx_adminsystem:duty:state', 3).data[2]"))
+        self.assertTrue(self.evaluate("(function() for _,a in ipairs(Test.call('esx_adminsystem:menu:getOnlineAdmins', 1)) do if a.id == 1 then return a.duty end end return false end)()"))
+        self.assertTrue(self.evaluate("(function() for _,a in ipairs(Test.call('esx_adminsystem:menu:getOnlineAdmins', 1)) do if a.id == 2 then return not a.duty end end return false end)()"))
+
+    def test_core_admin_callback_is_blocked_off_duty(self):
+        self.__class__.lua.execute("Test.esxCallbacks.getOwnedVehicles(5, function(result) Test.vehicleResult = result end)")
+        self.assertEqual(len(self.evaluate('Test.vehicleResult')), 0)
+        self.assertIsNone(self.evaluate("Test.hasQuery('SELECT plate FROM owned_vehicles')"))
+        self.on_duty(5)
+        self.__class__.lua.execute("Test.fixture('SELECT plate FROM owned_vehicles', {{plate='ABC123'}}); Test.esxCallbacks.getOwnedVehicles(5, function(result) Test.vehicleResult = result end)")
+        self.assertEqual(self.evaluate('Test.vehicleResult[1].plate'), 'ABC123')
+
+    def test_optional_duty_check_cannot_grant_off_duty_access(self):
+        self.__class__.lua.execute("Config.Menu.AdminDutyCheck = function() return true end")
+        self.assertFalse(self.evaluate('AdminSystem.IsMenuAllowed(1)'))
+        self.on_duty(1)
+        self.assertTrue(self.evaluate('AdminSystem.IsMenuAllowed(1)'))
+        self.__class__.lua.execute("Config.Menu.AdminDutyCheck = function() return false end")
+        self.assertFalse(self.evaluate('AdminSystem.IsMenuAllowed(1)'))
+        self.assertTrue(self.evaluate('AdminSystem.IsOnDuty(1)'))
+
+    def test_client_godmode_tag_and_menu_cleanup(self):
+        runtime = self.client_runtime()
+        runtime.execute("Test.emit('esx_adminsystem:duty:state', 1, true, true); Test.emit('admin:updateAdmins', 1, {[1]={id=1, rank='founder'}})")
+        self.assertTrue(runtime.eval('AdminSystem.IsClientOnDuty()'))
+        self.assertTrue(runtime.eval('AdminSystem.CanClientAccessMenu()'))
+        self.assertTrue(runtime.eval('Test.playerInvincible'))
+        self.assertTrue(runtime.eval('Test.entityInvincible[10]'))
+        self.assertTrue(runtime.eval('Test.entityProofs[10][8]'))
+        runtime.execute("Test.ped = 11; AdminSystem.ApplyDutyGodmode(); Test.emit('admin:vanish', 1)")
+        self.assertFalse(runtime.eval('Test.entityInvincible[10]'))
+        self.assertTrue(runtime.eval('Test.entityInvincible[11]'))
+        self.assertFalse(runtime.eval('Test.visibility[11]'))
+        runtime.execute("Test.emit('esx_adminsystem:duty:state', 1, false, false)")
+        self.assertFalse(runtime.eval('AdminSystem.IsClientOnDuty()'))
+        self.assertFalse(runtime.eval('AdminSystem.CanClientAccessMenu()'))
+        self.assertFalse(runtime.eval('Test.playerInvincible'))
+        self.assertFalse(runtime.eval('Test.entityInvincible[11]'))
+        self.assertFalse(runtime.eval('Test.entityProofs[11][8]'))
+        self.assertTrue(runtime.eval('Test.visibility[11]'))
+        self.assertTrue(runtime.eval("(function() for _,m in ipairs(Test.nuiMessages) do if m.action == 'clearAdminData' then return true end end return false end)()"))
+
+    def test_client_f9_and_nui_are_blocked_when_off(self):
+        runtime = self.client_runtime()
+        runtime.execute("Test.callbacks['esx_adminsystem:menu:getMyGroup'] = function() return 'director' end; Test.callbacks['esx_adminsystem:menu:checkDuty'] = function() return false end; Test.commands.amenu_f9(); Test.nui.quickAction({action='noclip'}, function() end)")
+        self.assertFalse(runtime.eval("(function() for _,m in ipairs(Test.nuiMessages) do if m.action == 'openAdminPanel' then return true end end return false end)()"))
+        self.assertTrue(runtime.eval("(function() for _,m in ipairs(Test.nuiMessages) do if m.action == 'createNotification' then return true end end return false end)()"))
+        self.assertEqual(runtime.eval('#Test.serverEvents'), 0)
+        runtime.execute("Test.callbacks['esx_adminsystem:menu:checkDuty'] = function() return true end; Test.callbacks['esx_adminsystem:menu:getMyPermissions'] = function() return {noclip=true} end; Test.callbacks['esx_adminsystem:menu:getPlayers'] = function() return {} end; Test.callbacks['esx_adminsystem:menu:getMyAvatar'] = function() return nil end; Test.emit('esx_adminsystem:duty:state', 1, true, true); Test.commands.amenu_f9()")
+        self.assertTrue(runtime.eval("(function() for _,m in ipairs(Test.nuiMessages) do if m.action == 'openAdminPanel' then return true end end return false end)()"))
+        runtime.execute("Test.nui.quickAction({action='heal', targetId=3}, function() end)")
+        self.assertEqual(runtime.eval('Test.serverEvents[1].name'), 'esx_adminsystem:menu:heal')
+        runtime.execute("Test.serverEvents = {}; Test.emit('esx_adminsystem:duty:state', 1, false, false); Test.nui.quickAction({action='noclip'}, function() end)")
+        self.assertTrue(runtime.eval("(function() for _,m in ipairs(Test.nuiMessages) do if m.action == 'closeAdminPanel' then return true end end return false end)()"))
+        self.assertEqual(runtime.eval('#Test.serverEvents'), 0)
 
     def test_manifest_has_database_and_single_resource(self):
         manifest = (RESOURCE / 'fxmanifest.lua').read_text()

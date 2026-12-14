@@ -35,7 +35,7 @@ Config.OwnerIdentifiers = {}
 
 -- Menu settings and overrides. The menu uses Config.GroupHierarchy above for access and ranks.
 Config.Menu = {
-    ServerName = 'ESX Admin System',
+    ServerName = 'Persian Vice Admin',
     BanAppealUrl = 'https://discord.gg/',
     DiscordUrl = 'https://discord.gg/',
     BanIP = true,
@@ -82,8 +82,9 @@ Config.Menu = {
         spectate = true, logs = true, admins = true, staffchat = true, vehicles = true,
         client_executor = true, manage_resources = true,
     },
+    -- Menu access starts at director (inclusive); /aa is available to all staff.
     Commands = {
-        AdminPanel = { command = 'amenu', description = 'Open Admin Panel', defaultKey = 'DELETE' },
+        AdminPanel = { command = 'amenu', description = 'Open Admin Panel', defaultKey = 'F9', legacyKey = 'DELETE' },
         QuickMenu = { command = 'amenuquick', description = 'Open Quick Admin Menu', defaultKey = 'F10' },
     },
     Keybinds = {

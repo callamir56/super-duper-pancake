@@ -5,15 +5,55 @@ local isSpectating = false
 local spectateTarget = nil
 local spectateOrigCoords = nil
 local spectateOrigBucket = nil
-local function IsAdmin()
-    local group = lib.callback.await('esx_adminsystem:menu:getMyGroup', false)
-    return AdminSystem.IsStaffGroup(group)
+local function IsAdmin(group)
+    group = group or lib.callback.await('esx_adminsystem:menu:getMyGroup', false)
+    return AdminSystem.CanAccessMenu(group)
 end
 local function GetAdminGroup()
     return lib.callback.await('esx_adminsystem:menu:getMyGroup', false)
 end
 local function SendNUI(action, payload)
+    local adminData = action == 'openAdminPanel' or action == 'openQuickMenu' or action:sub(1, 3) == 'set'
+        or action == 'receiveAllJobs' or action == 'receiveAnalytics' or action == 'receiveScreenshot'
+        or action == 'addStaffMessage' or action == 'addConsoleLog'
+    if adminData and not AdminSystem.CanClientAccessMenu() then return end
     SendNUIMessage({ action = action, payload = payload })
+end
+
+local function CanOpenMenu()
+    local group = GetAdminGroup()
+    if not IsAdmin(group) then
+        AdminSystem.SetClientMenuAccess(false)
+        if AdminSystem.IsStaffGroup(group) then
+            TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('menu_rank_required'))
+        end
+        return false
+    end
+    local allowed = lib.callback.await('esx_adminsystem:menu:checkDuty', false) == true
+    AdminSystem.SetClientMenuAccess(allowed)
+    if not allowed then TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('not_on_duty')) end
+    return allowed
+end
+
+local function CloseAdminMenus()
+    local wasOpen = adminPanelOpen or quickMenuOpen
+    adminPanelOpen, quickMenuOpen = false, false
+    SendNUI('closeAdminPanel')
+    SendNUI('closeQuickMenu')
+    SendNUI('clearAdminData')
+    if wasOpen then SetNuiFocus(false, false) end
+end
+
+local nativeRegisterNUICallback = RegisterNUICallback
+local publicNui = { closeQuickMenu = true, closeAdminPanel = true, closeWarnModal = true, closeDMReceiveModal = true, closeAnnouncementReceiveModal = true, checkDuty = true }
+local function RegisterNUICallback(name, handler)
+    return nativeRegisterNUICallback(name, function(data, cb)
+        if not publicNui[name] and not AdminSystem.CanClientAccessMenu() then
+            if cb then cb({}) end
+            return
+        end
+        return handler(data or {}, cb)
+    end)
 end
 local uiLocales = {}
 CreateThread(function()
@@ -29,68 +69,77 @@ local function UpdatePlayerList()
     SendNUI('setPlayers', players)
 end
 RegisterCommand(Config.Menu.Commands.QuickMenu.command, function()
-    if not IsAdmin() then return end
-    local allowed = lib.callback.await('esx_adminsystem:menu:checkDuty', false)
-    if not allowed then
-        TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('not_on_duty'))
-        return
-    end
-    quickMenuOpen = not quickMenuOpen
     if quickMenuOpen then
-        if adminPanelOpen then TriggerServerEvent('esx_adminsystem:menu:endDuty') end
-        adminPanelOpen = false
-        SendNUI('closeAdminPanel')
-        local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
-        SendNUI('setMyPermissions', perms)
-        SendNUI('setEnabledSections', Config.Menu.EnabledSections)
-        SendNUI('setBanDurations', Config.Menu.BanDurations)
-        SendNUI('setLocales', uiLocales)
-        SendNUI('openQuickMenu')
-        SendNUI('setServerName', Config.Menu.ServerName)
-        UpdatePlayerList()
-        SetNuiFocus(true, true)
-    else
+        quickMenuOpen = false
         SendNUI('closeQuickMenu')
         SetNuiFocus(false, false)
-    end
-end, false)
-RegisterKeyMapping(Config.Menu.Commands.QuickMenu.command, Config.Menu.Commands.QuickMenu.description, 'keyboard', Config.Menu.Commands.QuickMenu.defaultKey)
-RegisterCommand('tr_adminmenu_quick', function() ExecuteCommand(Config.Menu.Commands.QuickMenu.command) end, false)
-RegisterCommand(Config.Menu.Commands.AdminPanel.command, function()
-    if not IsAdmin() then return end
-    if adminPanelOpen then
-        adminPanelOpen = false
-        SendNUI('closeAdminPanel')
-        SetNuiFocus(false, false)
-        TriggerServerEvent('esx_adminsystem:menu:endDuty')
         return
     end
-    local allowed = lib.callback.await('esx_adminsystem:menu:checkDuty', false)
-    if not allowed then
-        TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('not_on_duty'))
-        return
-    end
-    adminPanelOpen = true
-    quickMenuOpen = false
-    SendNUI('closeQuickMenu')
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    if not CanOpenMenu() then return end
+    quickMenuOpen = true
+    adminPanelOpen = false
+    SendNUI('closeAdminPanel')
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
+    if not quickMenuOpen or not AdminSystem.CanClientAccessMenu() then return end
     SendNUI('setMyPermissions', perms)
     SendNUI('setEnabledSections', Config.Menu.EnabledSections)
     SendNUI('setBanDurations', Config.Menu.BanDurations)
     SendNUI('setLocales', uiLocales)
-    SendNUI('openAdminPanel')
+    SendNUI('setServerName', Config.Menu.ServerName)
+    UpdatePlayerList()
+    if not quickMenuOpen then return end
+    if not AdminSystem.CanClientAccessMenu() or not lib.callback.await('esx_adminsystem:menu:checkDuty', false) then
+        AdminSystem.SetClientMenuAccess(false)
+        CloseAdminMenus()
+        return
+    end
+    SendNUI('openQuickMenu')
+    SetNuiFocus(true, true)
+end, false)
+RegisterKeyMapping(Config.Menu.Commands.QuickMenu.command, Config.Menu.Commands.QuickMenu.description, 'keyboard', Config.Menu.Commands.QuickMenu.defaultKey)
+RegisterCommand('tr_adminmenu_quick', function() ExecuteCommand(Config.Menu.Commands.QuickMenu.command) end, false)
+local function toggleAdminPanel()
+    if adminPanelOpen then
+        adminPanelOpen = false
+        SendNUI('closeAdminPanel')
+        SetNuiFocus(false, false)
+        return
+    end
+    if not CanOpenMenu() then return end
+    adminPanelOpen = true
+    quickMenuOpen = false
+    SendNUI('closeQuickMenu')
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
+    if not adminPanelOpen or not AdminSystem.CanClientAccessMenu() then return end
+    SendNUI('setMyPermissions', perms)
+    SendNUI('setEnabledSections', Config.Menu.EnabledSections)
+    SendNUI('setBanDurations', Config.Menu.BanDurations)
+    SendNUI('setLocales', uiLocales)
     SendNUI('setServerName', Config.Menu.ServerName)
     SendNUI('setMyName', GetPlayerName(PlayerId()))
     SendNUI('setMyGroup', GetAdminGroup())
     SendNUI('setMyId', GetPlayerServerId(PlayerId()))
     local avatar = lib.callback.await('esx_adminsystem:menu:getMyAvatar', false)
+    if not adminPanelOpen or not AdminSystem.CanClientAccessMenu() then return end
     SendNUI('setMyAvatar', avatar)
     UpdatePlayerList()
+    if not adminPanelOpen then return end
+    if not AdminSystem.CanClientAccessMenu() or not lib.callback.await('esx_adminsystem:menu:checkDuty', false) then
+        AdminSystem.SetClientMenuAccess(false)
+        CloseAdminMenus()
+        return
+    end
+    SendNUI('openAdminPanel')
     SetNuiFocus(true, true)
-    TriggerServerEvent('esx_adminsystem:menu:startDuty')
-end, false)
-RegisterKeyMapping(Config.Menu.Commands.AdminPanel.command, Config.Menu.Commands.AdminPanel.description, 'keyboard', Config.Menu.Commands.AdminPanel.defaultKey)
-RegisterCommand('adminmenu', function() ExecuteCommand(Config.Menu.Commands.AdminPanel.command) end, false)
+end
+RegisterCommand(Config.Menu.Commands.AdminPanel.command, toggleAdminPanel, false)
+-- Keep the old DELETE binding for players with saved keybinds, and add a distinct F9 binding.
+if Config.Menu.Commands.AdminPanel.legacyKey and Config.Menu.Commands.AdminPanel.legacyKey ~= '' then
+    RegisterKeyMapping(Config.Menu.Commands.AdminPanel.command, Config.Menu.Commands.AdminPanel.description, 'keyboard', Config.Menu.Commands.AdminPanel.legacyKey)
+end
+RegisterCommand('amenu_f9', toggleAdminPanel, false)
+RegisterKeyMapping('amenu_f9', Config.Menu.Commands.AdminPanel.description .. ' (F9)', 'keyboard', Config.Menu.Commands.AdminPanel.defaultKey)
+RegisterCommand('adminmenu', toggleAdminPanel, false)
 RegisterNUICallback('closeQuickMenu', function(_, cb)
     quickMenuOpen = false
     SetNuiFocus(false, false)
@@ -99,7 +148,6 @@ end)
 RegisterNUICallback('closeAdminPanel', function(_, cb)
     adminPanelOpen = false
     SetNuiFocus(false, false)
-    TriggerServerEvent('esx_adminsystem:menu:endDuty')
     cb({})
 end)
 RegisterNUICallback('closeWarnModal', function(_, cb)
@@ -127,7 +175,8 @@ end)
 RegisterNUICallback('quickAction', function(data, cb)
     local action = data.action
     local targetId = tonumber(data.targetId)
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
+    if not AdminSystem.CanClientAccessMenu() then return cb({}) end
     if action == 'noclip' and perms.noclip then
         TriggerEvent('esx_adminsystem:menu:toggleNoclip')
     elseif action == 'goto' and targetId then
@@ -177,7 +226,8 @@ RegisterNUICallback('sendAnnouncement', function(data, cb)
 end)
 RegisterNUICallback('adminAction', function(data, cb)
     local action = data.action
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
+    if not AdminSystem.CanClientAccessMenu() then return cb({}) end
     if action == 'dvall' and perms.delete_all_vehicles then
         TriggerServerEvent('esx_adminsystem:menu:dvall')
     elseif action == 'noclip' and perms.noclip then
@@ -197,7 +247,7 @@ RegisterNUICallback('playerAction', function(data, cb)
     local action = data.action
     local targetId = tonumber(data.targetId)
     if not targetId then cb({}) return end
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
     if action == 'goto' then TriggerServerEvent('esx_adminsystem:menu:goto', targetId)
     elseif action == 'bring' then TriggerServerEvent('esx_adminsystem:menu:bring', targetId)
     elseif action == 'spectate' and perms.spectate then StartSpectate(targetId)
@@ -256,7 +306,7 @@ RegisterNUICallback('offlinePlayerAction', function(data, cb)
     local action = data.action
     local identifier = data.identifier
     if not identifier then cb({}) return end
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
     if action == 'setjob' and perms.offline_set_job then TriggerServerEvent('esx_adminsystem:menu:offlineSetJob', identifier, data.job, data.grade)
     elseif action == 'setgroup' and perms.offline_set_group then TriggerServerEvent('esx_adminsystem:menu:offlineSetGroup', identifier, data.group)
     elseif action == 'setmoney' and perms.offline_set_money then TriggerServerEvent('esx_adminsystem:menu:offlineSetMoney', identifier, data.moneyType, data.amount)
@@ -272,7 +322,7 @@ RegisterNUICallback('offlineWarn', function(data, cb)
     local identifier = data.identifier
     local reason = data.reason
     if not identifier or not reason then cb({}) return end
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
     if perms.warn then TriggerServerEvent('esx_adminsystem:menu:offlineWarn', identifier, reason) end
     cb({})
 end)
@@ -281,7 +331,7 @@ RegisterNUICallback('offlineBan', function(data, cb)
     local reason = data.reason
     local duration = data.duration
     if not identifier or not reason or not duration then cb({}) return end
-    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false)
+    local perms = lib.callback.await('esx_adminsystem:menu:getMyPermissions', false) or {}
     if perms.ban then TriggerServerEvent('esx_adminsystem:menu:offlineBan', identifier, reason, duration) end
     cb({})
 end)
@@ -389,9 +439,14 @@ RegisterNUICallback('addVehicle', function(data, cb)
     cb({})
 end)
 function SpawnAdminVehicle()
+    if not AdminSystem.CanClientAccessMenu() then return end
     local model = Config.Menu.AdminVehicle.model
     local plate = Config.Menu.AdminVehicle.plate
     Framework.SpawnVehicle(model, GetEntityCoords(PlayerPedId()), GetEntityHeading(PlayerPedId()), function(vehicle)
+        if not AdminSystem.CanClientAccessMenu() then
+            if vehicle and DoesEntityExist(vehicle) then DeleteVehicle(vehicle) end
+            return
+        end
         if vehicle then
             SetPedIntoVehicle(PlayerPedId(), vehicle, -1)
             SetVehicleNumberPlateText(vehicle, plate)
@@ -402,6 +457,7 @@ function SpawnAdminVehicle()
     end)
 end
 function DeleteCurrentVehicle()
+    if not AdminSystem.CanClientAccessMenu() then return end
     local ped = PlayerPedId()
     local vehicle = GetVehiclePedIsIn(ped, false)
     if vehicle == 0 then
@@ -415,6 +471,7 @@ function DeleteCurrentVehicle()
     end
 end
 function FixCurrentVehicle()
+    if not AdminSystem.CanClientAccessMenu() then return end
     local ped = PlayerPedId()
     local vehicle = GetVehiclePedIsIn(ped, false)
     if vehicle ~= 0 then
@@ -459,6 +516,7 @@ local function RunSpectateLoop(targetServerId)
     end)
 end
 function StartSpectate(targetId)
+    if not AdminSystem.CanClientAccessMenu() then return end
     local targetServerId = tonumber(targetId)
     if not targetServerId then return end
     if targetServerId == GetPlayerServerId(PlayerId()) then
@@ -466,6 +524,7 @@ function StartSpectate(targetId)
         return
     end
     local data = lib.callback.await('esx_adminsystem:menu:getCoords', false, targetServerId)
+    if not AdminSystem.CanClientAccessMenu() then return end
     if not data or not data.coords then
         TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('could_not_get_coords'))
         return
@@ -507,7 +566,7 @@ function StartSpectate(targetId)
                     TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('player_not_streamed'))
                     if spectateOrigCoords then SetEntityCoords(PlayerPedId(), spectateOrigCoords.x, spectateOrigCoords.y, spectateOrigCoords.z, false, false, false, false); spectateOrigCoords = nil end
                     if spectateOrigBucket ~= nil then TriggerServerEvent('esx_adminsystem:menu:setPlayerBucket', spectateOrigBucket); spectateOrigBucket = nil end
-                    SetEntityVisible(PlayerPedId(), true, false); SetEntityInvincible(PlayerPedId(), false)
+                    SetEntityVisible(PlayerPedId(), true, false); AdminSystem.ApplyDutyGodmode(PlayerPedId())
                     SetEntityCollision(PlayerPedId(), true, true); FreezeEntityPosition(PlayerPedId(), false)
                     TriggerServerEvent('esx_adminsystem:menu:endSpectate')
                     return
@@ -524,7 +583,7 @@ function StartSpectate(targetId)
             TriggerEvent('esx_adminsystem:menu:notification', 'error', locale('could_not_get_coords'))
             if spectateOrigCoords then SetEntityCoordsNoOffset(PlayerPedId(), spectateOrigCoords.x, spectateOrigCoords.y, spectateOrigCoords.z, false, false, false); spectateOrigCoords = nil end
             if spectateOrigBucket ~= nil then TriggerServerEvent('esx_adminsystem:menu:setPlayerBucket', spectateOrigBucket); spectateOrigBucket = nil end
-            SetEntityVisible(PlayerPedId(), true, false); SetEntityInvincible(PlayerPedId(), false)
+            SetEntityVisible(PlayerPedId(), true, false); AdminSystem.ApplyDutyGodmode(PlayerPedId())
             SetEntityCollision(PlayerPedId(), true, true); FreezeEntityPosition(PlayerPedId(), false)
             TriggerServerEvent('esx_adminsystem:menu:endSpectate')
         end
@@ -546,7 +605,7 @@ function StopSpectate()
     if not isSpectating then return end
     NetworkSetInSpectatorMode(false, PlayerPedId())
     SetEntityVisible(PlayerPedId(), true, false)
-    SetEntityInvincible(PlayerPedId(), false)
+    AdminSystem.ApplyDutyGodmode(PlayerPedId())
     SetEntityCollision(PlayerPedId(), true, true)
     FreezeEntityPosition(PlayerPedId(), false)
     if spectateOrigCoords then
@@ -570,10 +629,11 @@ local FREECAM_SPEED_FAST = 1.5
 local FREECAM_SENSITIVITY = 3.0
 RegisterNetEvent('esx_adminsystem:menu:toggleNoclip')
 AddEventHandler('esx_adminsystem:menu:toggleNoclip', function()
+    if not AdminSystem.IsClientOnDuty() then return end
     if freecamActive then StopFreecam() else StartFreecam() end
 end)
 function StartFreecam()
-    if freecamActive then return end
+    if freecamActive or not AdminSystem.IsClientOnDuty() then return end
     freecamActive = true
     local ped = PlayerPedId()
     local pos = GetEntityCoords(ped)
@@ -584,7 +644,6 @@ function StartFreecam()
         adminPanelOpen = false
         SendNUI('closeAdminPanel')
         SetNuiFocus(false, false)
-        TriggerServerEvent('esx_adminsystem:menu:endDuty')
     end
     if quickMenuOpen then
         quickMenuOpen = false
@@ -668,23 +727,36 @@ function StopFreecam()
         end
         SetEntityCoordsNoOffset(ped, startX, startY, groundZ, false, false, false)
         Wait(200)
-        SetEntityInvincible(ped, false)
+        AdminSystem.ApplyDutyGodmode(ped)
     elseif found then
         SetEntityCoordsNoOffset(ped, startX, startY, groundZ, false, false, false)
         SetEntityHeading(ped, freecamRot.z)
         FreezeEntityPosition(ped, false)
-        SetEntityInvincible(ped, false)
+        AdminSystem.ApplyDutyGodmode(ped)
     else
         SetEntityCoordsNoOffset(ped, startX, startY, startZ, false, false, false)
         SetEntityHeading(ped, freecamRot.z)
         FreezeEntityPosition(ped, false)
-        SetEntityInvincible(ped, false)
+        AdminSystem.ApplyDutyGodmode(ped)
     end
     RenderScriptCams(false, true, 500, true, false)
     if freecamCam then DestroyCam(freecamCam, false); freecamCam = nil end
     ClearFocus()
     SendNUI('hideControlsOverlay', {})
 end
+local previousMenuAccess = false
+RegisterNetEvent('esx_adminsystem:duty:state')
+AddEventHandler('esx_adminsystem:duty:state', function(onDuty, canAccessMenu)
+    local allowed = canAccessMenu == true
+    if not onDuty or not allowed then
+        CloseAdminMenus()
+        if not onDuty or previousMenuAccess then
+            if isSpectating then StopSpectate() end
+            if freecamActive then StopFreecam() end
+        end
+    end
+    previousMenuAccess = allowed
+end)
 Citizen.CreateThread(function()
     while true do
         Citizen.Wait(0)
@@ -733,10 +805,13 @@ RegisterNUICallback('manageResource', function(data, cb)
     cb({})
 end)
 RegisterNUICallback('checkDuty', function(data, cb)
-    local allowed = lib.callback.await('esx_adminsystem:menu:checkDuty', false)
+    local allowed = lib.callback.await('esx_adminsystem:menu:checkDuty', false) == true
+    AdminSystem.SetClientMenuAccess(allowed)
     if not allowed then
-        SendNUI('closeAdminPanel')
-        TriggerEvent('esx_adminsystem:menu:notification', 'error', 'You are not on admin duty.')
+        CloseAdminMenus()
+        local group = GetAdminGroup()
+        local message = AdminSystem.IsStaffGroup(group) and not IsAdmin(group) and 'menu_rank_required' or 'not_on_duty'
+        TriggerEvent('esx_adminsystem:menu:notification', 'error', locale(message))
     end
     cb({})
 end)
@@ -761,7 +836,7 @@ AddEventHandler('esx_adminsystem:menu:revive', function()
     local coords = GetEntityCoords(ped)
     NetworkResurrectLocalPlayer(coords.x, coords.y, coords.z, GetEntityHeading(ped), true, false)
     SetEntityHealth(ped, GetEntityMaxHealth(ped))
-    SetPlayerInvincible(PlayerId(), false)
+    AdminSystem.ApplyDutyGodmode(ped)
     ClearPedBloodDamage(ped)
     ClearPedTasks(ped)
     if Framework.Name == 'esx' then
@@ -883,7 +958,7 @@ end)
 RegisterNUICallback('executeClientCode', function(data, cb)
     local code = data.code
     if type(code) ~= 'string' or #code > 4000 then return cb({}) end
-    if not lib.callback.await('esx_adminsystem:menu:canExecuteClientCode', false) then return cb({}) end
+    if not lib.callback.await('esx_adminsystem:menu:canExecuteClientCode', false) or not AdminSystem.CanClientAccessMenu() then return cb({}) end
     TriggerServerEvent('esx_adminsystem:menu:log', 'execute_client', 'system', 'Executed client-side code:\n```lua\n' .. code .. '\n```')
     local output = {}
     local env = setmetatable({}, { __index = _G })

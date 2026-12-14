@@ -6,7 +6,7 @@ name 'esx_adminsystem'
 author 'Sepehr Karimi - Team DevKrimi; TR (integrated admin menu)'
 version '1.1.1'
 license 'LGPL-3.0-or-later'
-description 'Unified ESX administration system and admin menu'
+description 'Persian Vice Admin - unified ESX administration system and admin menu'
 url 'https://github.com/callamir56/super-duper-pancake'
 
 shared_scripts {

@@ -5,7 +5,7 @@ local function default(key, value)
     if menu[key] == nil then menu[key] = value end
 end
 
-default('ServerName', 'ESX Admin System')
+default('ServerName', 'Persian Vice Admin')
 default('BanAppealUrl', 'https://discord.gg/')
 default('DiscordUrl', 'https://discord.gg/')
 default('BanIP', true)
@@ -43,7 +43,7 @@ default('BanDurations', {
     { label = 'Permanent', seconds = 0 },
 })
 default('Commands', {
-    AdminPanel = { command = 'amenu', description = 'Open Admin Panel', defaultKey = 'DELETE' },
+    AdminPanel = { command = 'amenu', description = 'Open Admin Panel', defaultKey = 'F9', legacyKey = 'DELETE' },
     QuickMenu = { command = 'amenuquick', description = 'Open Quick Admin Menu', defaultKey = 'F10' },
 })
 default('Keybinds', {
@@ -60,7 +60,8 @@ default('StaffChatColors', {
     generalmanager = '#D4AF37', founder = '#FFD700',
 })
 
-default('AdminDutyCheck', function() return true end)
+-- Optional additional menu restriction; it cannot override the core duty state.
+default('AdminDutyCheck', nil)
 default('GetPlayerUUID', function(source)
     local player = Framework.GetPlayer(source)
     if not player then return '' end

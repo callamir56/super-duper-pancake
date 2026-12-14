@@ -1,4 +1,4 @@
-# ESX Admin System + Admin Menu
+# Persian Vice Admin
 
 دو سورس در یک ری‌سورس FiveM ادغام شده‌اند: **`esx_adminsystem` مبنا است** و `esx_adminmenu` دیگر به‌صورت مستقل اجرا نمی‌شود.
 
@@ -18,7 +18,7 @@ add_ace resource.esx_adminsystem command.add_ace allow
 add_ace resource.esx_adminsystem command.add_principal allow
 add_ace resource.esx_adminsystem command.remove_principal allow
 ```
-4. در بازی: `/amenu` یا `DELETE` برای پنل؛ `/amenuquick` یا `F10` برای منوی سریع.
+4. در بازی: `/aa` برای روشن/خاموش کردن وضعیت ادمین؛ سپس `F9` یا `/amenu` برای پنل اصلی و `F10` یا `/amenuquick` برای منوی سریع. دسترسی منو از رتبهٔ `director` به بالا است؛ `DELETE` هم برای سازگاری حفظ شده است.
 
 جدول‌ها و مهاجرت بن‌ها هنگام شروع ری‌سورس ساخته/به‌روز می‌شوند. قبل از ارتقا، از دیتابیس بکاپ بگیرید. برای نصب دستی، `esx_adminsystem/sql/adminmenu.sql` هم موجود است.
 

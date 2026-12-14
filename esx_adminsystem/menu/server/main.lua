@@ -1,6 +1,6 @@
 lib.locale(Config.Locale)
 local function IsAdmin(source)
-    return AdminSystem.IsStaffGroup(Framework.GetGroup(source))
+    return AdminSystem.IsMenuAllowed(source)
 end
 local function HasPermission(source, permission)
     if not IsAdmin(source) then return false end
@@ -270,6 +270,7 @@ lib.callback.register('esx_adminsystem:menu:getPlayerData', function(source, tar
     return resultData
 end)
 lib.callback.register('esx_adminsystem:menu:getMyPermissions', function(source)
+    if not IsAdmin(source) then return {} end
     return AdminSystem.GetMenuPermissions(Framework.GetGroup(source), GetPlayerIdentifiers(source) or {})
 end)
 lib.callback.register('esx_adminsystem:menu:canExecuteClientCode', function(source)
@@ -318,15 +319,11 @@ lib.callback.register('esx_adminsystem:menu:getOnlineAdmins', function(source)
         local src = Framework.GetPlayerSource(playerObj)
         local group = Framework.GetGroup(src)
         if AdminSystem.IsStaffGroup(group) then
-            local duty = true
-            if Config.Menu.AdminDutyCheck then
-                duty = Config.Menu.AdminDutyCheck(src)
-            end
             table.insert(admins, {
                 id = src,
                 name = GetPlayerName(src),
                 group = group,
-                duty = duty,
+                duty = AdminSystem.IsOnDuty(src),
                 avatar = GetSteamAvatar(src)
             })
         end
@@ -384,9 +381,12 @@ AddEventHandler('esx_adminsystem:menu:setPlayerBucket', function(bucket)
     local source = source
     local session = spectateSessions[source]
     bucket = tonumber(bucket)
-    if not HasPermission(source, 'spectate') or not session or not bucket then return end
-    if bucket ~= session.bucket and bucket ~= session.original then return end
-    SetPlayerRoutingBucket(source, bucket)
+    if not session or not bucket then return end
+    if bucket == session.original then
+        SetPlayerRoutingBucket(source, bucket)
+    elseif HasPermission(source, 'spectate') and bucket == session.bucket then
+        SetPlayerRoutingBucket(source, bucket)
+    end
 end)
 lib.callback.register('esx_adminsystem:menu:getMyBucket', function(source)
     if not HasPermission(source, 'spectate') then return nil end
@@ -417,57 +417,68 @@ CreateThread(function()
     end
 end)
 lib.callback.register('esx_adminsystem:menu:checkDuty', function(source)
-    if not IsAdmin(source) then return false end
-    if Config.Menu.AdminDutyCheck then
-        return Config.Menu.AdminDutyCheck(source) == true
-    end
-    return true
+    return IsAdmin(source)
 end)
-RegisterNetEvent('esx_adminsystem:menu:startDuty')
-AddEventHandler('esx_adminsystem:menu:startDuty', function()
-    local source = source
-    if not IsAdmin(source) then return end
-    if adminDutySessions[source] then return end
-    local identifier = Framework.GetIdentifier(source)
-    local name = GetPlayerName(source)
-    local group = Framework.GetGroup(source)
-    MySQL.Async.insert('INSERT INTO admin_duty_sessions (identifier, admin_name, admin_group) VALUES (?, ?, ?)', {
-        identifier, name, group
-    }, function(insertId)
-        adminDutySessions[source] = {
-            identifier = identifier,
-            name = name,
-            group = group,
-            startTime = os.time(),
-            sessionId = insertId,
-        }
-    end)
-end)
-RegisterNetEvent('esx_adminsystem:menu:endDuty')
-AddEventHandler('esx_adminsystem:menu:endDuty', function()
-    local source = source
-    local session = adminDutySessions[source]
-    if not session then return end
+
+local function closeDutySession(session)
+    if not session or session.closed or not session.sessionId then return end
+    session.closed = true
     local duration = math.floor((os.time() - session.startTime) / 60)
     MySQL.Async.execute('UPDATE admin_duty_sessions SET end_time = NOW(), duration_minutes = ? WHERE id = ?', {
         duration, session.sessionId
     })
+end
+
+local function endDutySession(source)
+    local session = adminDutySessions[source]
+    if not session then return end
     adminDutySessions[source] = nil
+    session.ended = true
+    closeDutySession(session)
+end
+
+local function startDutySession(source)
+    if adminDutySessions[source] then return end
+    local identifier = Framework.GetIdentifier(source)
+    if not identifier then return end
+    local session = { startTime = os.time() }
+    adminDutySessions[source] = session
+    local function insert()
+        MySQL.Async.insert('INSERT INTO admin_duty_sessions (identifier, admin_name, admin_group) VALUES (?, ?, ?)', {
+            identifier, GetPlayerName(source), Framework.GetGroup(source)
+        }, function(insertId)
+            if not insertId then
+                if adminDutySessions[source] == session then adminDutySessions[source] = nil end
+                return
+            end
+            session.sessionId = insertId
+            if session.ended then closeDutySession(session) end
+        end)
+    end
+    if AdminSystem.MenuDB and AdminSystem.MenuDB.Ready then AdminSystem.MenuDB.Ready(insert) else insert() end
+end
+
+local function endSpectateSession(source)
+    local session = spectateSessions[source]
+    if not session then return end
+    SetPlayerRoutingBucket(source, session.original)
+    spectateSessions[source] = nil
+end
+
+-- Only the core server-side /aa toggles duty; NUI and panel visibility cannot set it.
+AddEventHandler('esx_adminsystem:duty:changed', function(source, enabled)
+    if enabled then
+        startDutySession(source)
+    else
+        endDutySession(source)
+        endSpectateSession(source)
+    end
 end)
 AddEventHandler('playerDropped', function()
-    local source = source
-    local session = adminDutySessions[source]
-    if spectateSessions[source] then
-        SetPlayerRoutingBucket(source, spectateSessions[source].original)
-        spectateSessions[source] = nil
-    end
-    if session then
-        local duration = math.floor((os.time() - session.startTime) / 60)
-        MySQL.Async.execute('UPDATE admin_duty_sessions SET end_time = NOW(), duration_minutes = ? WHERE id = ?', {
-            duration, session.sessionId
-        })
-        adminDutySessions[source] = nil
-    end
+    local source = tonumber(source)
+    if not source then return end
+    endDutySession(source)
+    endSpectateSession(source)
 end)
 lib.callback.register('esx_adminsystem:menu:getAnalytics', function(source)
     if not IsAdmin(source) then return {} end
@@ -871,6 +882,7 @@ end)
 RegisterNetEvent('esx_adminsystem:menu:fetchMyAvatar')
 AddEventHandler('esx_adminsystem:menu:fetchMyAvatar', function()
     local source = source
+    if not IsAdmin(source) then return end
     GetSteamAvatar(source)
 end)
 RegisterNetEvent('esx_adminsystem:menu:setGroup')
@@ -1067,7 +1079,7 @@ AddEventHandler('esx_adminsystem:menu:staffChat', function(text)
     local allPlayers = Framework.GetAllPlayers()
     for _, playerObj in pairs(allPlayers) do
         local src = Framework.GetPlayerSource(playerObj)
-        if AdminSystem.IsStaffGroup(Framework.GetGroup(src)) then
+        if IsAdmin(src) then
             TriggerClientEvent('esx_adminsystem:menu:staffChatMsg', src, {
                 name = msg.name, group = msg.group, text = msg.text,
                 color = msg.color, time = msg.time, avatar = GetSteamAvatar(source)

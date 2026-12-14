@@ -41,6 +41,19 @@ function GetPlayerIdentifierByType(id, kind) return kind .. ':account' .. tostri
 function GetPlayerName(id) return Test.players[id] and Test.players[id].name end
 function GetPlayerPing() return 10 end
 function GetPlayerPed(id) return id end
+function PlayerId() return 1 end
+function PlayerPedId() return Test.ped or 10 end
+function GetPlayerServerId() return Test.clientId or 1 end
+function SetPlayerInvincible(_, enabled) Test.playerInvincible = enabled end
+function SetEntityInvincible(ped, enabled) Test.entityInvincible = Test.entityInvincible or {}; Test.entityInvincible[ped] = enabled end
+function SetEntityProofs(ped, ...) Test.entityProofs = Test.entityProofs or {}; Test.entityProofs[ped] = {...} end
+function SetEntityVisible(ped, visible) Test.visibility = Test.visibility or {}; Test.visibility[ped] = visible end
+function IsEntityVisible(ped) return not Test.visibility or Test.visibility[ped] ~= false end
+function SendNUIMessage(message) Test.nuiMessages = Test.nuiMessages or {}; Test.nuiMessages[#Test.nuiMessages + 1] = message end
+function SetNuiFocus(...) Test.focus = {...} end
+function TriggerServerEvent(name, ...) Test.serverEvents = Test.serverEvents or {}; Test.serverEvents[#Test.serverEvents + 1] = { name = name, data = {...} } end
+function RegisterKeyMapping(command, description, mapper, key) Test.keyMappings = Test.keyMappings or {}; Test.keyMappings[command] = key end
+function LoadResourceFile() return nil end
 function GetEntityCoords(id) return { x = id * 10, y = 2, z = 3 } end
 function GetEntityHealth() return 200 end
 function GetEntityHeading() return 90 end
@@ -151,7 +164,8 @@ function Test.seedFrameworkCommands(names)
         ESX.RegisterCommand(name, 'admin', function() Test.frameworkFallback = name end, true)
     end
 end
-function ESX.RegisterServerCallback() end
+function ESX.RegisterServerCallback(name, cb) Test.esxCallbacks = Test.esxCallbacks or {}; Test.esxCallbacks[name] = cb end
+function ESX.ShowNotification() end
 function ESX.DoesJobExist(job, grade) return job == 'police' and grade >= 0 and grade <= 3 end
 function ESX.GetJobs() return { unemployed = { label = 'Unemployed', grades = {} }, police = { label = 'Police', grades = {} } } end
 function ESX.GetItems() return {} end
@@ -174,6 +188,8 @@ function Test.call(name, sourceId, ...) return Test.callbacks[name](sourceId, ..
 function Test.reset()
     Test.queries, Test.sent, Test.drops, Test.fixtures, Test.playerEvents, Test.vehicles, Test.seats, Test.timers = {}, {}, {}, {}, {}, {}, {}, {}
     Test.prints, Test.notifications = {}, {}
+    Test.nuiMessages, Test.serverEvents, Test.entityInvincible, Test.entityProofs, Test.visibility = {}, {}, {}, {}, {}
+    Test.playerInvincible, Test.ped, Test.clientId = nil, nil, nil
     Test.lastError = nil
 end
 function Test.fixture(pattern, result) Test.fixtures[#Test.fixtures + 1] = { pattern = pattern, result = result } end

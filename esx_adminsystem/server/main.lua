@@ -3,6 +3,7 @@ local currentResourceName = GetCurrentResourceName()
 local pending = {}
 
 AdminsOnline = AdminsOnline or {}
+local adminDuty = {}
 
 CreateThread(function()
     Wait(1000)
@@ -524,6 +525,13 @@ local function registerNativeAdminCommand(commandName, handler, restricted)
     return originalRegisterCommand(commandName, function(source, args, raw)
         source = tonumber(source) or 0
         local xPlayer = source > 0 and ESX.GetPlayerFromId(source) or false
+        if source > 0 and (not xPlayer or not isAllowedPlayer(xPlayer)) then
+            if xPlayer then commandError(source, xPlayer, '~r~You do not have permission to use this command.') end
+            return
+        end
+        if source > 0 and not AdminSystem.IsOnDuty(source) then
+            return commandError(source, xPlayer, TranslateCap('admin_not_on_duty'))
+        end
         logCommand(commandName, xPlayer, args, source)
         return invokeCommand(commandName, source, handler, source, args, raw)
     end, restricted)
@@ -625,6 +633,9 @@ local function registerAdminCommandName(commandName, definition)
             if xPlayer then TriggerClientEvent('esx:showNotification', source, '~r~You do not have permission to use this command.') end
             return
         end
+        if source > 0 and definition.requiresDuty and not AdminSystem.IsOnDuty(source) then
+            return commandError(source, xPlayer, TranslateCap('admin_not_on_duty'))
+        end
 
         local args, err = parseCommandArguments(source, raw or {}, definition.options)
         if err then return commandError(source, xPlayer, err) end
@@ -638,9 +649,13 @@ end
 local function registerAdminCommand(commands, groups, callback, allowConsole, options)
     local names = type(commands) == 'table' and commands or { commands }
     local allowed = normalizeAllowedGroups(groups)
+    local requiresDuty = true
+    for _, group in ipairs(allowed) do
+        if normalizeGroup(group) == 'user' then requiresDuty = false; break end
+    end
     for _, name in ipairs(names) do
         if type(name) == 'string' and name:match('^[%w_-]+$') and not adminCommandDefinitions[name] then
-            local definition = { groups = allowed, callback = callback, allowConsole = allowConsole == true, options = options }
+            local definition = { groups = allowed, callback = callback, allowConsole = allowConsole == true, options = options, requiresDuty = requiresDuty }
             adminCommandDefinitions[name] = definition
             adminCommandOrder[#adminCommandOrder + 1] = name
             registerAdminCommandName(name, definition)
@@ -659,6 +674,7 @@ AddEventHandler('esx:playerLoaded', function(a, b)
         for _, name in ipairs(adminCommandOrder) do
             sendCommandSuggestion(name, adminCommandDefinitions[name].options, source)
         end
+        sendCommandSuggestion('aa', { help = 'Toggle admin duty', arguments = {} }, source)
     end)
 end)
 
@@ -755,33 +771,130 @@ local function getPlayerFullName(xPlayer)
     return GetPlayerName(xPlayer.source) or "Unknown"
 end
 
-local function updateAdminTag(src, xPlayer)
-    if xPlayer and isAllowedPlayer(xPlayer) then
-        AdminsOnline[src] = { id = tonumber(src), name = getPlayerFullName(xPlayer), rank = resolvePlayerGroup(xPlayer) }
-    else
-        AdminsOnline[src] = nil
-    end
-    TriggerClientEvent("admin:updateAdmins", -1, AdminsOnline)
+local function adminTagSnapshot()
+    local snapshot = {}
+    for id, entry in pairs(AdminsOnline) do snapshot[id] = entry end
+    return snapshot
 end
 
+local function broadcastAdminTags()
+    TriggerClientEvent('admin:updateAdmins', -1, adminTagSnapshot())
+end
+
+local function updateAdminTag(src, xPlayer)
+    src = tonumber(src)
+    if not src then return end
+    local previous = AdminsOnline[src]
+    if xPlayer and adminDuty[src] and isAllowedPlayer(xPlayer) then
+        local rank = resolvePlayerGroup(xPlayer)
+        if not previous or previous.rank ~= rank then
+            AdminsOnline[src] = { id = tonumber(src), name = getPlayerFullName(xPlayer), rank = rank }
+            broadcastAdminTags()
+        end
+    elseif previous then
+        AdminsOnline[src] = nil
+        broadcastAdminTags()
+    end
+end
+
+function AdminSystem.IsOnDuty(src)
+    src = tonumber(src)
+    if not src or src <= 0 or not adminDuty[src] then return false end
+    local player = ESX.GetPlayerFromId(src)
+    if not player or not isAllowedPlayer(player) then
+        AdminSystem.SetDuty(src, false)
+        return false
+    end
+    return true
+end
+
+function AdminSystem.IsMenuAllowed(src)
+    src = tonumber(src)
+    if not AdminSystem.IsOnDuty(src) then return false end
+    local player = ESX.GetPlayerFromId(src)
+    if not player or not AdminSystem.CanAccessMenu(resolvePlayerGroup(player)) then return false end
+    if type(Config.Menu.AdminDutyCheck) == 'function' then
+        local ok, allowed = pcall(Config.Menu.AdminDutyCheck, src)
+        return ok and allowed == true
+    end
+    return true
+end
+
+function AdminSystem.SetDuty(src, enabled, notify)
+    src = tonumber(src)
+    if not src or src <= 0 then return false end
+    local player = ESX.GetPlayerFromId(src)
+    if enabled and (not player or not isAllowedPlayer(player)) then return false end
+    local state = enabled == true
+    local changed = (adminDuty[src] == true) ~= state
+    if changed then
+        adminDuty[src] = state or nil
+        updateAdminTag(src, state and player or nil)
+        TriggerEvent('esx_adminsystem:duty:changed', src, state)
+    end
+    if player then
+        TriggerClientEvent('esx_adminsystem:duty:state', src, state, AdminSystem.IsMenuAllowed(src))
+    end
+    if notify and changed and player then
+        commandError(src, player, TranslateCap(state and 'admin_duty_on' or 'admin_duty_off'))
+    end
+    return state
+end
+
+function AdminSystem.ToggleDuty(src)
+    return AdminSystem.SetDuty(src, not AdminSystem.IsOnDuty(src), true)
+end
+
+local function syncDuty(src)
+    src = tonumber(src)
+    if not src or src <= 0 or not ESX.GetPlayerFromId(src) then return end
+    TriggerClientEvent('admin:updateAdmins', src, adminTagSnapshot())
+    TriggerClientEvent('esx_adminsystem:duty:state', src, AdminSystem.IsOnDuty(src), AdminSystem.IsMenuAllowed(src))
+end
+
+originalRegisterCommand('aa', function(source)
+    source = tonumber(source) or 0
+    if source == 0 then return commandError(source, false, TranslateCap('commanderror_console')) end
+    local player = ESX.GetPlayerFromId(source)
+    if not player or not isAllowedPlayer(player) then
+        if player then commandError(source, player, TranslateCap('admin_duty_staff_only')) end
+        return
+    end
+    AdminSystem.ToggleDuty(source)
+end, false)
+sendCommandSuggestion('aa', { help = 'Toggle admin duty', arguments = {} }, -1)
+RegisterNetEvent('esx_adminsystem:duty:sync')
+AddEventHandler('esx_adminsystem:duty:sync', function()
+    syncDuty(source)
+end)
+
 function AdminSystem.SetPlayerGroup(src, group)
+    src = tonumber(src)
+    if not src then return false end
     local player = ESX.GetPlayerFromId(src)
     if not player or not AdminSystem.IsAllowedSetGroup(group) then return false end
     local oldGroup = resolvePlayerGroup(player)
     player.setGroup(group)
     syncPrincipal(src, oldGroup, group)
+    if not isAllowedPlayer(player) and adminDuty[src] then AdminSystem.SetDuty(src, false) end
     updateAdminTag(src, player)
+    syncDuty(src)
     return true
 end
 
 AddEventHandler('playerDropped', function()
-    AdminsOnline[source] = nil
-    TriggerClientEvent("admin:updateAdmins", -1, AdminsOnline)
+    local src = tonumber(source)
+    if not src then return end
+    if adminDuty[src] then AdminSystem.SetDuty(src, false) end
+    if AdminsOnline[src] then
+        AdminsOnline[src] = nil
+        broadcastAdminTags()
+    end
 end)
 
 AddEventHandler('esx:playerLoaded', function(a, b)
     local xPlayer = (type(b) == 'table' and b) or (type(a) == 'table' and a)
-    local src = xPlayer and xPlayer.source
+    local src = xPlayer and tonumber(xPlayer.source)
     if not src then return end
     local grp = resolvePlayerGroup(xPlayer)
     if grp then
@@ -789,6 +902,7 @@ AddEventHandler('esx:playerLoaded', function(a, b)
     end
 
     updateAdminTag(src, xPlayer)
+    syncDuty(src)
 end)
 
 CreateThread(function()
@@ -798,13 +912,14 @@ CreateThread(function()
         if xPlayer then
             syncPrincipal(src, nil, resolvePlayerGroup(xPlayer))
             updateAdminTag(src, xPlayer)
+            syncDuty(src)
         end
     end
 end)
 
 ESX.RegisterServerCallback('getOwnedVehicles', function(source, cb)
     local xPlayer = ESX.GetPlayerFromId(source)
-    if not xPlayer or not isAllowedPlayer(xPlayer) then
+    if not xPlayer or not isAllowedPlayer(xPlayer) or not AdminSystem.IsOnDuty(source) then
         cb({})
         return
     end
@@ -817,7 +932,7 @@ end)
 RegisterServerEvent('createVehicleKey')
 AddEventHandler('createVehicleKey', function(plate)
     local xPlayer = ESX.GetPlayerFromId(source)
-    if not xPlayer or not isAllowedPlayer(xPlayer) then return end
+    if not xPlayer or not isAllowedPlayer(xPlayer) or not AdminSystem.IsOnDuty(source) then return end
 
     local safePlate = sanitizePlate(plate)
     if not safePlate then

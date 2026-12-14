@@ -1,4 +1,5 @@
 ESX = exports['es_extended']:getSharedObject()
+local adminVanish = false
 CreateThread(function()
 
     local PlayerData = ESX.GetPlayerData()
@@ -10,6 +11,7 @@ end)
 
 RegisterNetEvent("admin:vanish")
 AddEventHandler("admin:vanish", function()
+    if not AdminSystem.IsClientOnDuty() then return end
     local ped = PlayerPedId()
     local vanish = IsEntityVisible(ped)
     if vanish then
@@ -19,6 +21,7 @@ AddEventHandler("admin:vanish", function()
         SetEntityVisible(ped, true, false)
         ESX.ShowNotification("Character shoma ba movafaghiat ~g~Zaher ~w~shod")
     end
+    adminVanish = vanish
 end)
 
 RegisterNetEvent("admin:refuel")
@@ -85,10 +88,7 @@ end)
 
 AddEventHandler("onMultiplePress", function(keys)
     if keys["lshift"] and keys["e"] then
-        local playerData = ESX.GetPlayerData()
-        local group = playerData.group or "user"
-
-        if AdminSystem.IsStaffGroup(group) then
+        if AdminSystem.IsClientOnDuty() then
             local WaypointHandle = GetFirstBlipInfoId(8)
             if DoesBlipExist(WaypointHandle) then
                 local waypointCoords = GetBlipInfoIdCoord(WaypointHandle)
@@ -103,16 +103,7 @@ AddEventHandler("onMultiplePress", function(keys)
                     Citizen.Wait(5)
                 end
 
-            else
-
             end
-        else
-
-            TriggerEvent('chat:addMessage', {
-                color = {255, 0, 0},
-                multiline = true,
-                args = {"[SYSTEM]", "^1ACCESS DENIED!"}
-            })
         end
     end
 end)
@@ -135,13 +126,70 @@ AddEventHandler('drp-fines:Anim', function()
 end)
 
 local AdminsOnline = {}
-
-
 local adminGodmode = false
+local menuAccess = false
+local godmodePed = nil
 
-RegisterNetEvent("admin:updateAdmins")
-AddEventHandler("admin:updateAdmins", function(admins)
-    AdminsOnline = admins
+local function setPedGodmode(ped, enabled)
+    if not ped or ped == 0 then return end
+    if SetEntityInvincible then SetEntityInvincible(ped, enabled) end
+    if SetEntityProofs then SetEntityProofs(ped, enabled, enabled, enabled, enabled, enabled, enabled, enabled, enabled) end
+end
+
+function AdminSystem.IsClientOnDuty()
+    return adminGodmode
+end
+
+function AdminSystem.CanClientAccessMenu()
+    return menuAccess
+end
+
+function AdminSystem.SetClientMenuAccess(allowed)
+    menuAccess = allowed == true
+end
+
+function AdminSystem.ApplyDutyGodmode(ped)
+    ped = ped or PlayerPedId()
+    if SetPlayerInvincible then SetPlayerInvincible(PlayerId(), adminGodmode) end
+    if godmodePed and godmodePed ~= ped and DoesEntityExist(godmodePed) then setPedGodmode(godmodePed, false) end
+    setPedGodmode(ped, adminGodmode)
+    godmodePed = adminGodmode and ped or nil
+end
+
+RegisterNetEvent('esx_adminsystem:duty:state')
+AddEventHandler('esx_adminsystem:duty:state', function(onDuty, canAccessMenu)
+    adminGodmode = onDuty == true
+    menuAccess = canAccessMenu == true
+    if not adminGodmode then
+        local id = GetPlayerServerId(PlayerId())
+        if id then AdminsOnline[id] = nil end
+        if adminVanish then
+            SetEntityVisible(PlayerPedId(), true, false)
+            adminVanish = false
+        end
+    end
+    AdminSystem.ApplyDutyGodmode()
+end)
+
+RegisterNetEvent('esx:playerLoaded')
+AddEventHandler('esx:playerLoaded', function()
+    TriggerServerEvent('esx_adminsystem:duty:sync')
+end)
+CreateThread(function()
+    Wait(1000)
+    TriggerServerEvent('esx_adminsystem:duty:sync')
+end)
+
+Citizen.CreateThread(function()
+    while true do
+        Citizen.Wait(500)
+        if adminGodmode then AdminSystem.ApplyDutyGodmode() end
+    end
+end)
+
+RegisterNetEvent('admin:updateAdmins')
+AddEventHandler('admin:updateAdmins', function(admins)
+    AdminsOnline = type(admins) == 'table' and admins or {}
 end)
 
 local RankLabels = {

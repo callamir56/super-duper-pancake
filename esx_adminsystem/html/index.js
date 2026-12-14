@@ -14,7 +14,7 @@ var vuexstore = Vuex.createStore({
         myName: '',
         myId: 0,
         myAvatar: null,
-        serverName: 'Server',
+        serverName: 'Persian Vice Admin',
         onlineCount: 0,
         maxPlayers: 64,
         notification: { type: false, text: false },
@@ -118,6 +118,35 @@ var vuexstore = Vuex.createStore({
         setOfflinePlayers(state, v) { state.offlinePlayers = Array.isArray(v) ? v : []; },
         setSelectedOfflinePlayer(state, v) { state.selectedOfflinePlayer = v; },
         setLocales(state, v) { state.locales = v || {}; },
+        clearAdminData(state) {
+            state.showQuickMenu = false;
+            state.showAdminPanel = false;
+            state.players = [];
+            state.onlineAdmins = [];
+            state.logs = [];
+            state.bans = [];
+            state.allItems = [];
+            state.staffMessages = [];
+            state.myPermissions = {};
+            state.myGroup = '';
+            state.myName = '';
+            state.myId = 0;
+            state.myAvatar = null;
+            state.onlineCount = 0;
+            state.selectedPlayer = null;
+            state.selectedPlayerMugshot = null;
+            state.selectedPlayerInventory = [];
+            state.selectedPlayerWarnings = [];
+            state.selectedPlayerBans = [];
+            state.vehicles = [];
+            state.availableJobs = [];
+            state.consoleLogs = [];
+            state.resources = [];
+            state.availableGroups = [];
+            state.offlinePlayers = [];
+            state.selectedOfflinePlayer = null;
+            state.analytics = { ...state.analytics, adminLeaderboard: [], topPlayers: { richest: [], newest: [] }, weeklyStats: { bans: 0, kicks: 0, warns: 0 }, jobStats: [] };
+        },
     }
 });
 var QuickMenu = {
@@ -1305,6 +1334,9 @@ window.addEventListener('message', function (event) {
         case 'closeAdminPanel':
             vuexstore.commit('setShowAdminPanel', false);
             break;
+        case 'clearAdminData':
+            vuexstore.commit('clearAdminData');
+            break;
         case 'setPlayers':
             vuexstore.commit('setPlayers', payload);
             break;
@@ -1459,6 +1491,7 @@ window.addEventListener('message', function (event) {
                 if (!payload) window.adminPanelInstance.showScreenshotModal = false;
             }
             break;
+        case 'createNotification':
         case 'notification':
             if (payload && payload.text) {
                 vuexstore.commit('createNotification', { type: payload.type || 'info', text: payload.text });

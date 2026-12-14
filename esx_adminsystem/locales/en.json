@@ -1,5 +1,6 @@
 {
-    "not_on_duty": "You are not on duty!",
+    "not_on_duty": "You are not on duty! Use /aa to enable admin duty.",
+    "menu_rank_required": "The admin menu requires director rank or higher.",
     "cannot_spectate_self": "You cannot spectate yourself.",
     "teleporting_to_target": "Teleporting to target...",
     "spectating_player": "Spectating player ID: %s",

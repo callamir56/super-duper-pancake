@@ -32,6 +32,12 @@ function AdminSystem.IsStaffGroup(group)
     return rank ~= nil and rank > 1
 end
 
+function AdminSystem.CanAccessMenu(group)
+    local rank = AdminSystem.GetGroupRank(group)
+    local minimum = AdminSystem.GetGroupRank('director')
+    return rank ~= nil and minimum ~= nil and rank >= minimum
+end
+
 function AdminSystem.IsTopGroup(group)
     local rank = AdminSystem.GetGroupRank(group)
     return rank ~= nil and rank >= #(Config.GroupHierarchy or {})
