@@ -4,7 +4,6 @@ Config.AdminLogging = true
 Config.AdminLogConsole = true
 Config.AdminLogDB = true
 
--- Set these convars in server.cfg; do not commit webhook tokens.
 Config.DiscordWebhook = GetConvar('esx_adminsystem_webhook', '')
 Config.AdminLogWebhook = GetConvar('esx_adminsystem_log_webhook', '')
 Config.CommandLogs = {
@@ -29,11 +28,8 @@ for _, group in ipairs(AdminRanks) do
     Config.AllowedSetGroups[#Config.AllowedSetGroups + 1] = group
 end
 
--- Optional list of identifiers allowed to run /addadmin or change groups via the menu.
--- Empty means that all players at the founder rank are allowed.
 Config.OwnerIdentifiers = {}
 
--- Menu settings and overrides. The menu uses Config.GroupHierarchy above for access and ranks.
 Config.Menu = {
     ServerName = 'Persian Vice Admin',
     BanAppealUrl = 'https://discord.gg/',
@@ -41,7 +37,7 @@ Config.Menu = {
     BanIP = true,
     LogDeletionHours = 168,
     SteamWebApiKey = GetConvar('esx_adminsystem_steam_key', ''),
-    NotificationSystem = 'nui', -- nui, esx, ox_lib
+    NotificationSystem = 'nui',
     AnnouncementDuration = 7000,
     BanDurations = {
         { label = '1 Hour', seconds = 3600 }, { label = '6 Hours', seconds = 21600 },
@@ -51,13 +47,9 @@ Config.Menu = {
         { label = 'Permanent', seconds = 0 },
     },
     AdminVehicle = { model = 'blista', plate = 'ADMIN' },
-    -- Optional explicit staff identifiers, e.g. ['license:...'] = 'founder'.
     AdminIdentifiers = {},
-    -- Optional overrides for existing staff only, e.g. ['helper'] = { ban = true }.
     PermissionOverrides = {},
-    -- Optional per-identifier permission overrides for existing staff only.
     HexPermissions = {},
-    -- Optional menu-specific webhook overrides; empty values fall back to the core webhook.
     CategoryWebhooks = {
         moderation = GetConvar('esx_adminsystem_moderation_webhook', ''),
         management = GetConvar('esx_adminsystem_management_webhook', ''),
@@ -66,7 +58,6 @@ Config.Menu = {
         system = GetConvar('esx_adminsystem_system_webhook', ''),
         spectate = GetConvar('esx_adminsystem_spectate_webhook', ''),
     },
-    -- Optional ESX database table/column used for phone and playtime. Phone is disabled by default.
     PhoneNumberTable = '',
     PhoneNumberColumn = '',
     PlaytimeTable = 'users',
@@ -82,7 +73,6 @@ Config.Menu = {
         spectate = true, logs = true, admins = true, staffchat = true, vehicles = true,
         client_executor = true, manage_resources = true,
     },
-    -- Menu access starts at director (inclusive); /aa is available to all staff.
     Commands = {
         AdminPanel = { command = 'amenu', description = 'Open Admin Panel', defaultKey = 'F9', legacyKey = 'DELETE' },
         QuickMenu = { command = 'amenuquick', description = 'Open Quick Admin Menu', defaultKey = 'F10' },

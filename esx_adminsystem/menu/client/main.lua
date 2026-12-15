@@ -133,7 +133,6 @@ local function toggleAdminPanel()
     SetNuiFocus(true, true)
 end
 RegisterCommand(Config.Menu.Commands.AdminPanel.command, toggleAdminPanel, false)
--- Keep the old DELETE binding for players with saved keybinds, and add a distinct F9 binding.
 if Config.Menu.Commands.AdminPanel.legacyKey and Config.Menu.Commands.AdminPanel.legacyKey ~= '' then
     RegisterKeyMapping(Config.Menu.Commands.AdminPanel.command, Config.Menu.Commands.AdminPanel.description, 'keyboard', Config.Menu.Commands.AdminPanel.legacyKey)
 end

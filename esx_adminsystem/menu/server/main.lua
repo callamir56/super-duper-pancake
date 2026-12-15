@@ -95,7 +95,6 @@ local function LogAction(admin, adminName, action, category, details, target, ta
     if Config.AdminLogConsole ~= false then
         print(('[esx_adminsystem] Menu %s by %s: %s'):format(tostring(action), tostring(adminName), tostring(details)))
     end
-    -- Core logging also mirrors menu entries in prp_admin_logs; do not send Discord twice.
     if AdminSystem.LogMenuAction then AdminSystem.LogMenuAction(adminSource, action, category, details, target, targetName) end
 end
 local function SendNotification(source, type, text)
@@ -465,7 +464,6 @@ local function endSpectateSession(source)
     spectateSessions[source] = nil
 end
 
--- Only the core server-side /aa toggles duty; NUI and panel visibility cannot set it.
 AddEventHandler('esx_adminsystem:duty:changed', function(source, enabled)
     if enabled then
         startDutySession(source)
@@ -1200,7 +1198,7 @@ AddEventHandler('esx_adminsystem:menu:addVehicle', function(playerId, model, pla
         local playerLicense = GetPlayerIdentifierByType(playerId, 'license')
         local licenseStr = nil
         if playerLicense then
-            licenseStr = playerLicense -- keeps 'license:XXXX' format
+            licenseStr = playerLicense
         end
         MySQL.Async.execute([[
             INSERT INTO player_vehicles
@@ -1878,7 +1876,6 @@ CreateThread(function()
         print('^2[esx_adminsystem] Steam Web API Key configured.^7')
         for _, playerId in ipairs(GetPlayers()) do GetSteamAvatar(tonumber(playerId)) end
     else
-        -- Steam avatars are optional; no warning is needed when disabled.
     end
 end)
 lib.callback.register('esx_adminsystem:menu:getResources', function(source)

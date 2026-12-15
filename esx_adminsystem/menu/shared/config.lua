@@ -1,4 +1,3 @@
--- Defaults for the integrated menu. Config.lua in the resource root is the primary configuration.
 Config.Menu = Config.Menu or {}
 local menu = Config.Menu
 local function default(key, value)
@@ -60,7 +59,6 @@ default('StaffChatColors', {
     generalmanager = '#D4AF37', founder = '#FFD700',
 })
 
--- Optional additional menu restriction; it cannot override the core duty state.
 default('AdminDutyCheck', nil)
 default('GetPlayerUUID', function(source)
     local player = Framework.GetPlayer(source)
@@ -68,7 +66,6 @@ default('GetPlayerUUID', function(source)
     return player.identifier or (player.getIdentifier and player.getIdentifier()) or ''
 end)
 
--- These maps are derived from the core; never maintain a second group hierarchy.
 menu.AdminGroups = {}
 menu.GroupRanks = {}
 for _, group in ipairs(Config.GroupHierarchy or {}) do
@@ -82,7 +79,6 @@ for alias, canonical in pairs(AdminSystem.GroupAliases) do
     if menu.AdminGroups[canonical] then menu.AdminGroups[alias] = true end
 end
 
--- Defaults are cumulative. The core group hierarchy is authoritative; explicit overrides are optional.
 local permissionTiers = {
     { 'verify1', { staff_chat = true } },
     { 'helper', {

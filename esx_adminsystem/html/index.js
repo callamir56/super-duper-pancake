@@ -106,7 +106,6 @@ var vuexstore = Vuex.createStore({
         setConsoleLogs(state, v) { state.consoleLogs = Array.isArray(v) ? v : []; },
         addConsoleLog(state, v) {
             var formatted = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\^([0-9])/g, (match, colorCode) => {
-                // FiveM console color codes retain their native palette.
                 var colors = ['#F0F0F0', '#EF4444', '#10B981', '#F59E0B', '#3B82F6', '#6366F1', '#8B5CF6', '#F0F0F0', '#9CA3AF', '#DB2777'];
                 return '</span><span style="color:' + (colors[parseInt(colorCode)] || '#F0F0F0') + '">';
             });
@@ -1240,7 +1239,6 @@ var AdminPanel = {
         formatColor(text) {
             if (!text) return '';
             var formatted = text.replace(/\^([0-9])/g, (match, colorCode) => {
-                // FiveM console color codes retain their native palette.
                 var colors = ['#F0F0F0', '#EF4444', '#10B981', '#F59E0B', '#3B82F6', '#6366F1', '#8B5CF6', '#F0F0F0', '#9CA3AF', '#DB2777'];
                 return '</span><span style="color:' + (colors[parseInt(colorCode)] || '#F0F0F0') + '">';
             });

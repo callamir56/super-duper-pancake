@@ -489,8 +489,6 @@ local function adminDiscordLogFields(category, title, color, fields)
 end
 ESX.DiscordLogFields = adminDiscordLogFields
 
--- Keep admin commands in this resource instead of asking ESX to override its own
--- registry. FiveM's native registration replaces the handler without an ESX warning.
 local adminCommandDefinitions = {}
 local adminCommandOrder = {}
 local originalRegisterCommand = RegisterCommand
@@ -663,8 +661,6 @@ local function registerAdminCommand(commands, groups, callback, allowConsole, op
     end
 end
 
--- ESX sends its own suggestions after the server-side playerLoaded event. Send ours
--- afterward so custom options (and removals) are not overwritten for new players.
 AddEventHandler('esx:playerLoaded', function(a, b)
     local player = (type(b) == 'table' and b) or (type(a) == 'table' and a)
     local source = player and player.source or (type(a) == 'number' and a)
@@ -678,8 +674,6 @@ AddEventHandler('esx:playerLoaded', function(a, b)
     end)
 end)
 
--- If ESX restarts it owns/unregisters some native commands; reclaim our handlers
--- after its scripts register them again, without calling ESX.RegisterCommand.
 AddEventHandler('onResourceStart', function(resource)
     if resource ~= 'es_extended' then return end
     SetTimeout(1000, function()
@@ -2216,7 +2210,6 @@ true,
     },
 })
 
--- The menu uses the same Discord, console and core database logging as chat commands.
 function AdminSystem.LogMenuAction(source, action, category, details, target, targetName)
     local player = ESX.GetPlayerFromId(source)
     if not player or not AdminSystem.IsStaffGroup(resolvePlayerGroup(player)) then return end

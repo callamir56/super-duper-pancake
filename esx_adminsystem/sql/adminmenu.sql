@@ -1,5 +1,3 @@
--- Optional manual installation/migration. The resource also creates and migrates its own tables.
--- Existing tables are not dropped. The runtime migration converts legacy DATETIME ban dates.
 CREATE TABLE IF NOT EXISTS `admin_bans` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `identifier` VARCHAR(255) NOT NULL,
@@ -48,7 +46,6 @@ CREATE TABLE IF NOT EXISTS `admin_duty_sessions` (
     `duration_minutes` INT DEFAULT 0
 );
 
--- Optional legacy report tables, retained for databases that used them; the panel does not require them.
 CREATE TABLE IF NOT EXISTS `admin_reports` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `player_id` INT NOT NULL,
@@ -76,7 +73,6 @@ CREATE TABLE IF NOT EXISTS `admin_report_messages` (
     FOREIGN KEY (`report_id`) REFERENCES `admin_reports`(`id`) ON DELETE CASCADE
 );
 
--- Core command log (created automatically by the main resource).
 CREATE TABLE IF NOT EXISTS `prp_admin_logs` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     `category` VARCHAR(32) DEFAULT NULL,

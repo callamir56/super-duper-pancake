@@ -5,12 +5,10 @@
     --bg-card: #111827;
     --bg-card-hover: #151d30;
     --bg-input: #0c1020;
-    /* GTA VI-inspired accents; status colors remain semantic. */
     --accent-rgb: 239, 81, 155;
     --accent: #EF519B;
     --accent-light: #FF93CA;
     --accent-dark: #A82E76;
-    /* Darker pink stops keep white button labels readable. */
     --accent-button: #B83278;
     --accent-button-hover: #C43A82;
     --accent-glow: rgba(var(--accent-rgb), 0.34);
@@ -408,7 +406,6 @@ textarea.input-field {
     font-weight: 600;
     letter-spacing: 0.3px;
 }
-/* Legacy utility names map to the pink accent. */
 .badge-blue {
     background: rgba(var(--accent-rgb), 0.12);
     color: var(--accent-light);
