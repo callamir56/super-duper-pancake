@@ -55,11 +55,28 @@ const tick = () => w.Vue.nextTick();
     await tick();
     assert.ok(w.document.querySelector('.quick-menu'));
     assert.ok(w.document.querySelector('.qm-header-title p').textContent.includes('Persian Vice Admin'));
+    const quickLogo = w.document.querySelector('.qm-header-title .logo img');
+    assert.equal(quickLogo.getAttribute('src'), './images/persian-vice-logo.png');
+    assert.equal(quickLogo.getAttribute('alt'), '');
+    assert.equal(quickLogo.getAttribute('draggable'), 'false');
+    assert.equal(w.document.querySelector('.qm-header-title .logo i'), null);
     emit('closeQuickMenu');
     emit('openAdminPanel');
     await tick();
     assert.ok(w.document.querySelector('.admin-panel'));
     assert.equal(w.document.querySelector('.ap-sidebar-brand h1').textContent, 'Persian Vice Admin');
+    const panelLogo = w.document.querySelector('.ap-sidebar-brand .brand-icon img');
+    assert.equal(panelLogo.getAttribute('src'), quickLogo.getAttribute('src'));
+    assert.equal(panelLogo.getAttribute('alt'), '');
+    assert.equal(panelLogo.getAttribute('width'), '542');
+    assert.equal(panelLogo.getAttribute('height'), '372');
+    assert.equal(w.document.querySelector('.ap-sidebar-brand .brand-icon i'), null);
+    for (const [css, selector] of [[adminCSS, '.ap-sidebar-brand .brand-icon'], [quickCSS, '.qm-header-title .logo']]) {
+        const wrapper = css.split(selector + ' {')[1].split('}')[0];
+        assert.ok(!/background|border|box-shadow/.test(wrapper), selector);
+        assert.ok(css.includes(selector + ' img {'));
+        assert.ok(css.includes('object-fit: contain'));
+    }
     assert.ok(w.adminPanelInstance);
     assert.equal(w.adminPanelInstance.banDurations[0].seconds, 42);
     assert.equal(w.adminPanelInstance.getAdminColor('admin'), 'var(--accent-button)');

@@ -37,6 +37,7 @@ ui_page 'html/index.html'
 files {
     'html/index.html', 'html/index.css', 'html/index.js',
     'html/components/adminpanel/index.css', 'html/components/quickmenu/index.css',
+    'html/images/persian-vice-logo.png',
     'html/lib/vue.global.prod.js', 'html/lib/vuex.global.prod.js',
     'html/lib/css/fontawesome.min.css', 'html/lib/css/solid.min.css',
     'html/lib/licenses/fontawesome.txt', 'html/lib/licenses/inter.txt', 'html/lib/licenses/vue.txt',

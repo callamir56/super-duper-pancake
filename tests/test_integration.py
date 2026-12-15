@@ -2,7 +2,9 @@
 from pathlib import Path
 import json
 import re
+import struct
 import unittest
+import zlib
 
 from lupa.lua54 import LuaRuntime
 
@@ -461,6 +463,7 @@ class Integration(unittest.TestCase):
         self.assertNotIn('*', block)
         self.assertIn('html/components/adminpanel/index.css', files)
         self.assertIn('html/components/quickmenu/index.css', files)
+        self.assertIn('html/images/persian-vice-logo.png', files)
         for path in files:
             with self.subTest(path=path):
                 self.assertTrue((RESOURCE / path).is_file(), path)
@@ -468,6 +471,50 @@ class Integration(unittest.TestCase):
         html = (RESOURCE / 'html/index.html').read_text()
         for path in re.findall(r'(?:src|href)="\./([^"#?]+)"', html):
             self.assertIn('html/' + path, files, path)
+
+    def test_brand_logo_is_a_transparent_rgba_png(self):
+        data = (RESOURCE / 'html/images/persian-vice-logo.png').read_bytes()
+        self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+        chunks = {}
+        offset = 8
+        while offset < len(data):
+            length = struct.unpack('>I', data[offset:offset + 4])[0]
+            kind = data[offset + 4:offset + 8]
+            chunks.setdefault(kind, []).append(data[offset + 8:offset + 8 + length])
+            offset += length + 12
+        width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', chunks[b'IHDR'][0])
+        self.assertEqual((width, height, depth, color, compression, filtering, interlace), (542, 372, 8, 6, 0, 0, 0))
+        raw = zlib.decompress(b''.join(chunks[b'IDAT']))
+        stride = width * 4
+        previous = bytearray(stride)
+        alpha = []
+        for y in range(height):
+            offset = y * (stride + 1)
+            filter_type = raw[offset]
+            row = bytearray(raw[offset + 1:offset + 1 + stride])
+            for i in range(stride):
+                left = row[i - 4] if i >= 4 else 0
+                up = previous[i]
+                upper_left = previous[i - 4] if i >= 4 else 0
+                if filter_type == 1:
+                    predictor = left
+                elif filter_type == 2:
+                    predictor = up
+                elif filter_type == 3:
+                    predictor = (left + up) // 2
+                elif filter_type == 4:
+                    estimate = left + up - upper_left
+                    distances = (abs(estimate - left), abs(estimate - up), abs(estimate - upper_left))
+                    predictor = (left, up, upper_left)[distances.index(min(distances))]
+                else:
+                    self.assertEqual(filter_type, 0)
+                    predictor = 0
+                row[i] = (row[i] + predictor) & 255
+            alpha.extend(row[3::4])
+            previous = row
+        self.assertEqual([alpha[0], alpha[width - 1], alpha[-width], alpha[-1]], [0, 0, 0, 0])
+        self.assertGreater(alpha.count(0), width * height // 3)
+        self.assertGreater(alpha.count(255), width * height // 10)
 
     def test_nui_callbacks_and_locale_keys_are_present(self):
         client = (RESOURCE / 'menu/client/main.lua').read_text()
