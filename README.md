@@ -10,7 +10,7 @@
 ## شروع سریع
 
 1. پوشهٔ `esx_adminsystem` را داخل `resources` قرار دهید.
-2. `es_extended`، `oxmysql` و `ox_lib` را قبل از آن اجرا کنید.
+2. `oxmysql` و `ox_lib` را قبل از آن اجرا کنید. `es_extended` اختیاری است؛ بدون آن هم ری‌سورس و منو اجرا می‌شوند.
 3. در `server.cfg` فقط `ensure esx_adminsystem` را اضافه کنید؛ `esx_adminmenu` را حذف یا غیرفعال کنید. برای دسترسی رتبه‌ها و مدیریت گروه‌ها، ACEهای زیر را هم اضافه کنید (اگر نام پوشه را به `aa` تغییر داده‌اید، در ACEها هم `aa` بنویسید):
 
 ```cfg
@@ -19,6 +19,7 @@ add_ace resource.esx_adminsystem command.add_principal allow
 add_ace resource.esx_adminsystem command.remove_principal allow
 ```
 4. در بازی: `/aa` برای روشن/خاموش کردن وضعیت ادمین؛ سپس `F9` یا `/amenu` برای پنل اصلی و `F10` یا `/amenuquick` برای منوی سریع. دسترسی منو از رتبهٔ `director` به بالا است؛ `DELETE` هم برای سازگاری حفظ شده است.
+5. برای اولین ادمین، در کنسول سرور وقتی بازیکن آنلاین است: `addadmin ID founder` (مثلاً `addadmin 3 founder`). در حالت بدون ESX، رتبه با شناسهٔ پایدار بازیکن در KVP ری‌سورس ذخیره می‌شود و پس از ری‌استارت حفظ می‌شود.
 
 جدول‌ها و مهاجرت بن‌ها هنگام شروع ری‌سورس ساخته/به‌روز می‌شوند. قبل از ارتقا، از دیتابیس بکاپ بگیرید. برای نصب دستی، `esx_adminsystem/sql/adminmenu.sql` هم موجود است.
 

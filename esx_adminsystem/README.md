@@ -1,11 +1,11 @@
-# Persian Vice Admin 1.1.1
+# Persian Vice Admin 1.1.2
 
 این نسخه، سیستم اصلی `esx_adminsystem` و منوی `esx_adminmenu` را در یک ری‌سورس FiveM ادغام می‌کند. سیستم اصلی مبنای رتبه‌ها، دستورات و لاگ‌هاست.
 
 ## نصب
 
 1. فقط پوشهٔ `esx_adminsystem` را در `resources` قرار دهید. نام پوشه را تغییر ندهید.
-2. `es_extended`، `oxmysql` و `ox_lib` را نصب و قبل از این ری‌سورس اجرا کنید.
+2. `oxmysql` و `ox_lib` را نصب و قبل از این ری‌سورس اجرا کنید. `es_extended` اختیاری است؛ برای شروع یا استفاده از منو و `addadmin` لازم نیست.
 3. `esx_adminmenu` قدیمی را از `server.cfg` حذف کنید و نسخهٔ مستقل آن را اجرا نکنید.
 4. در `server.cfg`، قبل از `ensure esx_adminsystem` این ACEها را اضافه کنید تا ری‌سورس بتواند دسترسی دستورات و گروه‌های رتبه را ثبت کند:
 
@@ -13,13 +13,12 @@
 add_ace resource.esx_adminsystem command.add_ace allow
 add_ace resource.esx_adminsystem command.add_principal allow
 add_ace resource.esx_adminsystem command.remove_principal allow
-ensure es_extended
 ensure oxmysql
 ensure ox_lib
 ensure esx_adminsystem
 ```
 
-اگر پوشه را با نام `aa` نگه می‌دارید، در هر سه ACE و در `ensure` از `aa` استفاده کنید؛ دو نسخهٔ هم‌زمان اجرا نکنید.
+اگر پوشه را با نام `aa` نگه می‌دارید، در هر سه ACE و در `ensure` از `aa` استفاده کنید؛ دو نسخهٔ هم‌زمان اجرا نکنید. اگر ESX دارید، می‌توانید آن را قبل از `esx_adminsystem` اجرا کنید؛ حذف آن لازم نیست.
 
 5. برای اسکرین‌شات اختیاری، `screencapture` یا `screenshot-basic` را قبل از این ری‌سورس اجرا کنید. نبود آن مانع شروع پنل نمی‌شود.
 6. `addDonationCar` فقط در صورت اجرای اختیاری `h-vshop` کار می‌کند؛ اگر پلاک داده نشود و `esx_vehicleshop` موجود باشد، از آن برای تولید پلاک استفاده می‌شود.
@@ -33,6 +32,7 @@ ensure esx_adminsystem
 - `/adminmenu`: نام مستعار پنل اصلی.
 - دسترسی پنل اصلی و منوی سریع از رتبهٔ `director` (شامل خود رتبه) به بالا است. در حالت خاموش، تگ ادمین و گادمود غیرفعال‌اند و دستورات ادمین و منو کار نمی‌کنند. استاف پایین‌تر از `director` می‌تواند `/aa` و دستورات مجاز رتبهٔ خودش را در حالت روشن استفاده کند، اما منو ندارد. دستورات عمومی مثل `/clear` بدون محدودیت باقی می‌مانند.
 - دستورات سیستم اصلی مثل `/addadmin`، `/noclip`، `/goto`، `/bring`، `/heal` و سایر دستورات حفظ شده‌اند. `/fix` یا `/repair` بدون ID خودرؤ خود ادمین را تعمیر می‌کند؛ ID اختیاری برای هدف دیگر است و کنسول باید ID بدهد. `/kick ID reason` برای دلیل چندکلمه‌ای هم پشتیبانی دارد.
+- در کنسول سرور (بدون `/`) برای اولین ادمین: `addadmin 3 founder`. عدد باید ID بازیکن آنلاین باشد؛ رتبه‌هایی مثل `founder`، `director` و `admin` قابل استفاده‌اند. بدون ESX، رتبه در KVP ری‌سورس بر اساس `license` یا شناسهٔ پایدار دیگر ذخیره می‌شود و پس از ری‌استارت حفظ می‌شود. رتبه‌های تنظیم‌شده در `Config.Menu.AdminIdentifiers` یا ACE هم قابل استفاده‌اند.
 
 ## تنظیمات اصلی
 
@@ -46,6 +46,10 @@ ensure esx_adminsystem
 - `Config.Menu.BanDurations`: مدت‌های بن در پنل.
 - `Config.Menu.NotificationSystem`: `nui`، `esx` یا `ox_lib`.
 - `Config.Menu.PlayerInfoFields`: فیلدهای پروفایل؛ `phone` و `playtime` پیش‌فرض خاموش‌اند. اگر ستون یا جدول سفارشی دارید، `PhoneNumberTable/Column` و `PlaytimeTable/Column` را تنظیم کنید.
+
+## حالت بدون ESX
+
+منو، رتبه‌ها، `/aa`، تگ و گادمود، لیست بازیکنان آنلاین، تلپورت، نیکلِیپ، کیک/بن/اخطار، لاگ و دستورات عمومی بدون ESX کار می‌کنند. عملیات وابسته به داده‌های ESX مثل شغل، حساب‌های پول، خودروهای ثبت‌شده در دیتابیس و مدیریت آفلاین بازیکنان ESX در حالت مستقل غیرفعال‌اند؛ اگر موجود باشد، `ox_inventory` برای عملیات موجودی قابل استفاده است.
 
 ## Discord و Steam
 
@@ -77,7 +81,7 @@ set esx_adminsystem_steam_key ""
 
 - هشدار `already registered, overriding command`: این نسخه دستورات ادمین را مستقیماً در FiveM ثبت می‌کند و دیگر `ESX.RegisterCommand` را برای بازنویسی دستورات فراخوانی نمی‌کند. اگر هشدار برای همین نام‌ها هنوز دیده می‌شود، بررسی کنید که `aa` و `esx_adminsystem` یا یک اسکریپت ادمین دیگر هم‌زمان اجرا نشده باشند.
 - هشدار `html/components/*/*.css`: مسیرهای `html/components/adminpanel/index.css` و `html/components/quickmenu/index.css` اکنون صریح ثبت شده‌اند. اگر فایل‌ها در سرور موجود نیستند، کل پوشهٔ ری‌سورس را از ZIP جدید جایگزین کنید؛ فقط `fxmanifest.lua` را کپی نکنید.
-- اگر `es_extended` ری‌استارت شود، دستورات ادمین پس از شروع دوبارهٔ آن خودکار ثبت می‌شوند. اگر ادمین را برای همیشه متوقف کردید و می‌خواهید دستورات پیش‌فرض ESX برگردند، `es_extended` را هم ری‌استارت کنید.
+- اگر `es_extended` اختیاری ری‌استارت شود، دستورات ادمین پس از شروع دوبارهٔ آن خودکار ثبت می‌شوند. اگر ادمین را برای همیشه متوقف کردید و می‌خواهید دستورات پیش‌فرض ESX برگردند، `es_extended` را هم ری‌استارت کنید. نبود ESX باعث خطای `Framework.GetGroup` نمی‌شود.
 
 ## تست‌ها
 

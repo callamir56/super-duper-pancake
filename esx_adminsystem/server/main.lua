@@ -1,4 +1,3 @@
-ESX = exports['es_extended']:getSharedObject()
 local currentResourceName = GetCurrentResourceName()
 local pending = {}
 
@@ -48,6 +47,7 @@ local function resolvePlayerGroup(xPlayer)
     if xPlayer.source then
         local explicit = AdminSystem.GetIdentifierGroup(GetPlayerIdentifiers(xPlayer.source) or {})
         if explicit then return explicit end
+        if not AdminSystem.HasESX() then return AdminSystem.GetPlayerGroup(xPlayer.source) end
     end
     if xPlayer.getGroup then return normalizeGroup(xPlayer.getGroup()) end
     return normalizeGroup(xPlayer.group)
@@ -123,7 +123,15 @@ local function syncPrincipal(src, oldGroup, newGroup)
             end
         end
     end
-    if oldGroup then sync('remove', oldGroup) end
+    if oldGroup then
+        sync('remove', oldGroup)
+        for _, group in ipairs(Config.GroupHierarchy or {}) do
+            if group ~= 'user' and AdminSystem.ResolveGroup(group) ~= AdminSystem.ResolveGroup(oldGroup) then sync('remove', group) end
+        end
+        for alias, canonical in pairs(AdminSystem.GroupAliases or {}) do
+            sync('remove', alias)
+        end
+    end
     if newGroup then sync('add', newGroup) end
 end
 
@@ -487,6 +495,7 @@ local function adminDiscordLogFields(category, title, color, fields)
     end
     attemptWebhook(1)
 end
+AdminSystem.DiscordLogFields = adminDiscordLogFields
 ESX.DiscordLogFields = adminDiscordLogFields
 
 local adminCommandDefinitions = {}
@@ -515,7 +524,7 @@ local function commandError(source, xPlayer, message)
     elseif xPlayer and type(xPlayer.showNotification) == 'function' then
         xPlayer.showNotification(message)
     else
-        TriggerClientEvent('esx:showNotification', source, message)
+        AdminSystem.NotifyPlayer(source, message)
     end
 end
 
@@ -577,6 +586,7 @@ local function parseCommandArguments(source, raw, options)
                 else err = TranslateCap('commanderror_invalidplayerid') end
             else err = TranslateCap('commanderror_argumentmismatch_number', index) end
         elseif kind == 'item' then
+            if not AdminSystem.HasESX() and Config.Menu.InventorySystem == 'standalone' then return nil, TranslateCap('inventory_required') end
             if value ~= nil and ((ESX.Items and ESX.Items[value]) or (type(ESX.GetItem) == 'function' and ESX.GetItem(value))) then
                 parsed[spec.name] = value
             else err = TranslateCap('commanderror_invaliditem') end
@@ -628,11 +638,14 @@ local function registerAdminCommandName(commandName, definition)
             return commandError(source, xPlayer, TranslateCap('commanderror_console'))
         end
         if source > 0 and (not xPlayer or not hasGroupAccess(xPlayer, definition.groups)) then
-            if xPlayer then TriggerClientEvent('esx:showNotification', source, '~r~You do not have permission to use this command.') end
+            if xPlayer then AdminSystem.NotifyPlayer(source, '~r~You do not have permission to use this command.') end
             return
         end
         if source > 0 and definition.requiresDuty and not AdminSystem.IsOnDuty(source) then
             return commandError(source, xPlayer, TranslateCap('admin_not_on_duty'))
+        end
+        if commandName == 'addadmin' and #(raw or {}) < 2 then
+            return commandError(source, xPlayer, 'Usage: addadmin <player ID> <group> (e.g. founder, director, admin)')
         end
 
         local args, err = parseCommandArguments(source, raw or {}, definition.options)
@@ -678,7 +691,7 @@ AddEventHandler('onResourceStart', function(resource)
     if resource ~= 'es_extended' then return end
     SetTimeout(1000, function()
         if GetResourceState('es_extended') ~= 'started' then return end
-        ESX = exports['es_extended']:getSharedObject()
+        AdminSystem.RefreshESX()
         ESX.DiscordLogFields = adminDiscordLogFields
         for _, name in ipairs(adminCommandOrder) do
             registerAdminCommandName(name, adminCommandDefinitions[name])
@@ -730,7 +743,7 @@ local function notifyTargetPlayer(targetPlayer, message)
     if targetPlayer.showNotification then
         targetPlayer.showNotification(message)
     elseif targetPlayer.source then
-        TriggerClientEvent('esx:showNotification', targetPlayer.source, message)
+        AdminSystem.NotifyPlayer(targetPlayer.source, message)
     end
 end
 
@@ -754,9 +767,12 @@ local function getPlayerFullName(xPlayer)
         return tostring(firstName) .. " " .. tostring(lastName)
     end
 
-    local ok, rows = pcall(function()
-        return MySQL.query.await("SELECT firstname, lastname FROM users WHERE identifier = ?", { xPlayer.identifier })
-    end)
+    local ok, rows = false, nil
+    if AdminSystem.HasESX() then
+        ok, rows = pcall(function()
+            return MySQL.query.await("SELECT firstname, lastname FROM users WHERE identifier = ?", { xPlayer.identifier })
+        end)
+    end
 
     if ok and rows and rows[1] and rows[1].firstname and rows[1].lastname then
         return tostring(rows[1].firstname) .. " " .. tostring(rows[1].lastname)
@@ -864,11 +880,19 @@ end)
 
 function AdminSystem.SetPlayerGroup(src, group)
     src = tonumber(src)
-    if not src then return false end
+    if not src or src <= 0 or not AdminSystem.IsAllowedSetGroup(group) then return false end
     local player = ESX.GetPlayerFromId(src)
-    if not player or not AdminSystem.IsAllowedSetGroup(group) then return false end
+    if not player then return false end
+    group = AdminSystem.ResolveGroup(group)
     local oldGroup = resolvePlayerGroup(player)
-    player.setGroup(group)
+    if AdminSystem.HasESX() then
+        if type(player.setGroup) ~= 'function' then return false end
+        player.setGroup(group)
+    else
+        local identifiers = AdminSystem.GetStableIdentifiers(src)
+        if #identifiers == 0 then return false end
+        AdminSystem.SetStoredGroup(identifiers, group)
+    end
     syncPrincipal(src, oldGroup, group)
     if not isAllowedPlayer(player) and adminDuty[src] then AdminSystem.SetDuty(src, false) end
     updateAdminTag(src, player)
@@ -884,6 +908,18 @@ AddEventHandler('playerDropped', function()
         AdminsOnline[src] = nil
         broadcastAdminTags()
     end
+end)
+
+AddEventHandler('playerJoining', function()
+    local src = tonumber(source)
+    if not src or src <= 0 then return end
+    SetTimeout(1000, function()
+        local player = ESX.GetPlayerFromId(src)
+        if not player then return end
+        local group = resolvePlayerGroup(player)
+        if group then syncPrincipal(src, nil, group) end
+        syncDuty(src)
+    end)
 end)
 
 AddEventHandler('esx:playerLoaded', function(a, b)
@@ -913,7 +949,7 @@ end)
 
 ESX.RegisterServerCallback('getOwnedVehicles', function(source, cb)
     local xPlayer = ESX.GetPlayerFromId(source)
-    if not xPlayer or not isAllowedPlayer(xPlayer) or not AdminSystem.IsOnDuty(source) then
+    if not xPlayer or not isAllowedPlayer(xPlayer) or not AdminSystem.IsOnDuty(source) or not AdminSystem.HasESX() then
         cb({})
         return
     end
@@ -927,6 +963,7 @@ RegisterServerEvent('createVehicleKey')
 AddEventHandler('createVehicleKey', function(plate)
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer or not isAllowedPlayer(xPlayer) or not AdminSystem.IsOnDuty(source) then return end
+    if not AdminSystem.HasESX() then return AdminSystem.NotifyPlayer(source, TranslateCap('framework_required')) end
 
     local safePlate = sanitizePlate(plate)
     if not safePlate then
@@ -1003,7 +1040,7 @@ registerAdminCommand("healall", {'management','gamemaster'}, function(xPlayer, a
     local xPlayers = ESX.GetPlayers()
 
     for i=1, #xPlayers, 1 do
-        TriggerClientEvent('esx_basicneeds:healPlayer', xPlayers[i])
+        TriggerClientEvent(AdminSystem.HasESX() and 'esx_basicneeds:healPlayer' or 'esx_adminsystem:menu:heal', tonumber(xPlayers[i]))
     end
 
     xPlayer.showNotification('All players have been healed.')
@@ -1019,8 +1056,8 @@ registerAdminCommand("heal",{'helper'}, function(xPlayer, args, showError)
 
     local targetPlayer = ESX.GetPlayerFromId(targetId)
 
-    if targetPlayer and targetPlayer.identifier then
-        TriggerClientEvent('esx_basicneeds:healPlayer', targetPlayer.source)
+    if targetPlayer and (targetPlayer.identifier or not AdminSystem.HasESX()) then
+        TriggerClientEvent(AdminSystem.HasESX() and 'esx_basicneeds:healPlayer' or 'esx_adminsystem:menu:heal', targetPlayer.source)
         notifyTargetPlayer(targetPlayer, '~g~You were healed by an admin.')
         xPlayer.showNotification('Player ' .. targetId .. ' has been healed.')
     else
@@ -1057,6 +1094,11 @@ registerAdminCommand(
             })
         end
 
+        if not AdminSystem.HasESX() then
+            TriggerClientEvent('esx_adminsystem:spawnVehicle', xPlayer.source, args.car)
+            return
+        end
+        if not ESX.OneSync or type(ESX.OneSync.SpawnVehicle) ~= 'function' then return showError('Vehicle spawning is unavailable.') end
         ESX.OneSync.SpawnVehicle(args.car, playerCoords, playerHeading, upgrades, function(networkId)
             if networkId then
                 local vehicle = NetworkGetEntityFromNetworkId(networkId)
@@ -1085,6 +1127,7 @@ registerAdminCommand(
 )
 
 registerAdminCommand("removecar", {'management','gamemaster'}, function(xPlayer, args, showError)
+    if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
 	local plate = (args.plate):upper()
 
 	local vehicles = MySQL.query.await("SELECT * FROM owned_vehicles WHERE plate = ?", { plate })
@@ -1137,7 +1180,8 @@ registerAdminCommand(
     "setjob",
     {'management','gamemaster'},
     function(xPlayer, args, showError)
-        if not ESX.DoesJobExist(args.job, args.grade) then
+        if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
+        if not ESX.DoesJobExist or not ESX.DoesJobExist(args.job, args.grade) then
             return showError(TranslateCap("command_setjob_invalid"))
         end
 
@@ -1187,11 +1231,18 @@ registerAdminCommand(
         end
 
         local coords = GetEntityCoords(ped)
-        local Vehicles = ESX.OneSync.GetVehiclesInArea(coords, tonumber(args.radius) or 5.0)
-        for i = 1, #Vehicles do
-            local Vehicle = NetworkGetEntityFromNetworkId(Vehicles[i])
-            if DoesEntityExist(Vehicle) then
-                DeleteEntity(Vehicle)
+        local radius = tonumber(args.radius) or 5.0
+        if AdminSystem.HasESX() and ESX.OneSync and ESX.OneSync.GetVehiclesInArea then
+            local Vehicles = ESX.OneSync.GetVehiclesInArea(coords, radius)
+            for i = 1, #Vehicles do
+                local Vehicle = NetworkGetEntityFromNetworkId(Vehicles[i])
+                if DoesEntityExist(Vehicle) then DeleteEntity(Vehicle) end
+            end
+        elseif type(GetAllVehicles) == 'function' then
+            for _, vehicle in ipairs(GetAllVehicles()) do
+                local location = GetEntityCoords(vehicle)
+                local dx, dy, dz = location.x - coords.x, location.y - coords.y, location.z - coords.z
+                if dx * dx + dy * dy + dz * dz <= radius * radius and DoesEntityExist(vehicle) then DeleteEntity(vehicle) end
             end
         end
         if Config.AdminLogging then
@@ -1256,7 +1307,8 @@ registerAdminCommand(
     "setmoney",
     {'management','gamemaster'},
     function(xPlayer, args, showError)
-        if not args.playerId.getAccount(args.account) then
+        if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
+        if not args.playerId.getAccount or not args.playerId.getAccount(args.account) then
             return showError(TranslateCap("command_giveaccountmoney_invalid"))
         end
         args.playerId.setAccountMoney(args.account, args.amount, "Government Grant")
@@ -1286,7 +1338,8 @@ registerAdminCommand(
     "giveaccountmoney",
      {'management','gamemaster'},
     function(xPlayer, args, showError)
-        if not args.playerId.getAccount(args.account) then
+        if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
+        if not args.playerId.getAccount or not args.playerId.getAccount(args.account) then
             return showError(TranslateCap("command_giveaccountmoney_invalid"))
         end
         args.playerId.addAccountMoney(args.account, args.amount, "Government Grant")
@@ -1316,7 +1369,8 @@ registerAdminCommand(
     "removeaccountmoney",
      {'management','gamemaster'},
     function(xPlayer, args, showError)
-        if not args.playerId.getAccount(args.account) then
+        if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
+        if not args.playerId.getAccount or not args.playerId.getAccount(args.account) then
             return showError(TranslateCap("command_removeaccountmoney_invalid"))
         end
         args.playerId.removeAccountMoney(args.account, args.amount, "Government Tax")
@@ -1346,7 +1400,8 @@ if not Config.CustomInventory then
     registerAdminCommand(
         "giveitem",
          {'developer','management','gamemaster'},
-        function(xPlayer, args)
+        function(xPlayer, args, showError)
+            if not args.playerId.addInventoryItem then return showError(TranslateCap('inventory_required')) end
             args.playerId.addInventoryItem(args.item, args.count)
             if Config.AdminLogging then
                 ESX.DiscordLogFields("UserActions", "Give Item /giveitem Triggered!", "pink", {
@@ -1374,7 +1429,7 @@ if not Config.CustomInventory then
         "giveammo",
         {'gamemaster'},
         function(xPlayer, args, showError)
-            if not args.playerId.hasWeapon(args.weapon) then
+            if not args.playerId.hasWeapon or not args.playerId.hasWeapon(args.weapon) then
                 return showError(TranslateCap("command_giveammo_noweapon_found"))
             end
 
@@ -1406,7 +1461,7 @@ if not Config.CustomInventory then
         "giveweaponcomponent",
         {'senioradmin','headadmin','developer','management','gamemaster'},
         function(xPlayer, args, showError)
-            if args.playerId.hasWeapon(args.weaponName) then
+            if args.playerId.hasWeapon and args.playerId.hasWeapon(args.weaponName) then
                 local component = ESX.GetWeaponComponent(args.weaponName, args.componentName)
 
                 if component then
@@ -1459,7 +1514,8 @@ registerAdminCommand({ "clearall", "clsall" }, {'senioradmin','headadmin','devel
     end
 end, true, { help = TranslateCap("command_clearall") })
 
-registerAdminCommand("refreshjobs", {'developer'}, function()
+registerAdminCommand("refreshjobs", {'developer'}, function(_, _, showError)
+    if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
     ESX.RefreshJobs()
 end, true, { help = TranslateCap("command_clearall") })
 
@@ -1467,7 +1523,11 @@ if not Config.CustomInventory then
     registerAdminCommand(
         "clearinventory",
     {'senioradmin','headadmin','developer','management','gamemaster'},
-        function(xPlayer, args)
+        function(xPlayer, args, showError)
+            if not AdminSystem.HasESX() then
+                if Framework.ClearInventory(args.playerId.source) == false then return showError(TranslateCap('inventory_required')) end
+                return
+            end
             for _, v in ipairs(args.playerId.inventory) do
                 if v.count > 0 then
                     args.playerId.setInventoryItem(v.name, 0)
@@ -1496,6 +1556,7 @@ if not Config.CustomInventory then
         "clearloadout",
     {'senioradmin','headadmin','developer','management','gamemaster'},
         function(xPlayer, args)
+            if not AdminSystem.HasESX() then return Framework.ClearWeapons(args.playerId.source) end
             for i = #args.playerId.loadout, 1, -1 do
                 args.playerId.removeWeapon(args.playerId.loadout[i].name)
             end
@@ -1558,7 +1619,7 @@ registerAdminCommand('addadmin', {'founder'}, function(xPlayer, args)
         return
     end
 
-    group = normalizeGroup(group)
+    group = AdminSystem.ResolveGroup(group)
 
     if not AdminSystem.IsAllowedSetGroup(group) then
         notify(('~r~Group "%s" is not allowed to be set.'):format(tostring(group)))
@@ -1571,11 +1632,14 @@ registerAdminCommand('addadmin', {'founder'}, function(xPlayer, args)
     end
 
     local oldGroup = resolvePlayerGroup(targetPlayer)
-    AdminSystem.SetPlayerGroup(targetPlayer.source, group)
+    if not AdminSystem.SetPlayerGroup(targetPlayer.source, group) then
+        notify('~r~Could not set this player group (no usable identifier or player data).')
+        return
+    end
 
     notify(string.format("~g~Set %s to group %s", targetPlayer.getName(), group))
 
-    if not isConsole and targetPlayer.source ~= xPlayer.source then
+    if isConsole or targetPlayer.source ~= xPlayer.source then
         targetPlayer.showNotification(string.format("~b~Your group was set to %s", group))
     end
 
@@ -1603,7 +1667,8 @@ end, true, {
 registerAdminCommand(
     "save",
     {'developer'},
-    function(_, args)
+    function(_, args, showError)
+        if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
         local target = args.playerId
         if ESX.SavePlayer then ESX.SavePlayer(target.source)
         elseif Core and Core.SavePlayer then Core.SavePlayer(target)
@@ -1620,7 +1685,8 @@ registerAdminCommand(
     }
 )
 
-registerAdminCommand("saveall",  {'developer'}, function()
+registerAdminCommand("saveall",  {'developer'}, function(_, _, showError)
+    if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
     if ESX.SavePlayers then
         ESX.SavePlayers()
     elseif Core and Core.SavePlayers then
@@ -1843,7 +1909,7 @@ registerAdminCommand('pskin', {'admin','senioradmin','headadmin','developer','ma
     local targetPlayer = ESX.GetPlayerFromId(targetPlayerId)
 
     if targetPlayer then
-
+        if not AdminSystem.HasESX() then return showError(TranslateCap('framework_required')) end
         targetPlayer.triggerEvent('esx_skin:openSaveableMenu')
         if xPlayer and xPlayer.showNotification then xPlayer.showNotification('Opened the skin menu for player ID ' .. targetPlayerId) end
     else
@@ -1866,6 +1932,7 @@ registerAdminCommand('clrinv', {'admin','senioradmin','headadmin','developer','m
         return
     end
 
+    if not AdminSystem.HasESX() then return Framework.ClearInventory(targetId) end
     for i = 1, #target.inventory do
         local item = target.inventory[i]
         if item and item.count > 0 then
@@ -1907,6 +1974,7 @@ registerAdminCommand('clrlo', {'management','gamemaster'}, function(xPlayer, arg
         return
     end
 
+    if not AdminSystem.HasESX() then return Framework.ClearWeapons(targetId) end
     for i = #target.loadout, 1, -1 do
         local weapon = target.loadout[i]
         if weapon then
@@ -1936,6 +2004,7 @@ end, true, {
 })
 
 registerNativeAdminCommand('addcar', function(source, args)
+    if not AdminSystem.HasESX() then return commandError(source, nil, TranslateCap('framework_required')) end
     local xPlayer = ESX.GetPlayerFromId(source)
     if not xPlayer then return end
 
@@ -2078,7 +2147,7 @@ registerNativeAdminCommand("playerinfo", function(source, args)
     end
 
     local name = GetPlayerName(targetId)
-    local group = target.getGroup()
+    local group = resolvePlayerGroup(target) or 'user'
 
     local jobData = target.getJob and target.getJob() or target.job or {}
     local job = jobData.name or 'unemployed'
@@ -2137,6 +2206,7 @@ registerNativeAdminCommand("playerinfo", function(source, args)
 
     end)
 
+    if not AdminSystem.HasESX() then return end
     MySQL.Async.fetchAll("SELECT plate, vehicle FROM owned_vehicles WHERE owner = @owner", {
         ["@owner"] = target.identifier
     }, function(vehicles)

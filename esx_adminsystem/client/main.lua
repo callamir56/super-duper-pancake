@@ -1,12 +1,9 @@
-ESX = exports['es_extended']:getSharedObject()
 local adminVanish = false
-CreateThread(function()
-
-    local PlayerData = ESX.GetPlayerData()
-    RegisterNetEvent('esx:playerLoaded')
-    AddEventHandler('esx:playerLoaded', function(xPlayer)
-        PlayerData = xPlayer
-    end)
+local PlayerData = {}
+if AdminSystem.HasESX() and ESX.GetPlayerData then PlayerData = ESX.GetPlayerData() or {} end
+RegisterNetEvent('esx:playerLoaded')
+AddEventHandler('esx:playerLoaded', function(xPlayer)
+    PlayerData = xPlayer or {}
 end)
 
 RegisterNetEvent("admin:vanish")
@@ -75,10 +72,12 @@ AddEventHandler('addDonationCar', function(newOwner, plate)
         newPlate = newPlate or GetVehicleNumberPlateText(vehicle)
     end
     if type(newPlate) ~= 'string' or newPlate == '' then return end
-    local vehicleProps = ESX.Game.GetVehicleProperties(vehicle)
+    if not AdminSystem.HasESX() then return end
+    local vehicleProps = ESX.Game and ESX.Game.GetVehicleProperties and ESX.Game.GetVehicleProperties(vehicle)
     if not vehicleProps then return end
     vehicleProps.plate = newPlate
     SetVehicleNumberPlateText(vehicle, newPlate)
+    if not ESX.TriggerServerCallback then return end
     ESX.TriggerServerCallback('h-vshop:setOwned', function(isdone)
         if isdone then
             TriggerEvent('chatMessage', '[SYSTEM]', {255, 0, 0}, '^0 car succesfully added')
@@ -106,14 +105,6 @@ AddEventHandler("onMultiplePress", function(keys)
             end
         end
     end
-end)
-
-Citizen.CreateThread(function()
-	while ESX.GetPlayerData().job == nil do
-		Citizen.Wait(10)
-	end
-
-	PlayerData = ESX.GetPlayerData()
 end)
 
 RegisterNetEvent('drp-fines:Anim')
@@ -409,4 +400,40 @@ AddEventHandler('changeped:client:setPed', function(pedName, targetId)
 
     SetPlayerModel(PlayerId(), model)
     SetModelAsNoLongerNeeded(model)
+end)
+
+RegisterNetEvent('esx_adminsystem:spawnVehicle')
+AddEventHandler('esx_adminsystem:spawnVehicle', function(model)
+    if type(model) ~= 'string' or not model:match('^[%w_]+$') then return end
+    local coords, heading = GetEntityCoords(PlayerPedId()), GetEntityHeading(PlayerPedId())
+    Framework.SpawnVehicle(model, coords, heading, function(vehicle)
+        if not vehicle or vehicle == 0 then return end
+        TaskWarpPedIntoVehicle(PlayerPedId(), vehicle, -1)
+        SetVehicleAsNoLongerNeeded(vehicle)
+    end)
+end)
+RegisterNetEvent('esx_adminsystem:giveWeapon')
+AddEventHandler('esx_adminsystem:giveWeapon', function(name, ammo)
+    if type(name) ~= 'string' then return end
+    local hash = GetHashKey(name)
+    if not IsWeaponValid or IsWeaponValid(hash) then GiveWeaponToPed(PlayerPedId(), hash, tonumber(ammo) or 250, false, true) end
+end)
+RegisterNetEvent('esx_adminsystem:removeWeapon')
+AddEventHandler('esx_adminsystem:removeWeapon', function(name)
+    if type(name) == 'string' then RemoveWeaponFromPed(PlayerPedId(), GetHashKey(name)) end
+end)
+RegisterNetEvent('esx_adminsystem:clearWeapons')
+AddEventHandler('esx_adminsystem:clearWeapons', function() RemoveAllPedWeapons(PlayerPedId(), true) end)
+RegisterNetEvent('esx_adminsystem:teleportToWaypoint')
+AddEventHandler('esx_adminsystem:teleportToWaypoint', function()
+    local waypoint = GetFirstBlipInfoId(8)
+    if not DoesBlipExist(waypoint) then return end
+    local coords = GetBlipInfoIdCoord(waypoint)
+    for height = 1, 1000 do
+        local found, z = GetGroundZFor_3dCoord(coords.x, coords.y, height + 0.0, false)
+        if found then
+            SetPedCoordsKeepVehicle(PlayerPedId(), coords.x, coords.y, z)
+            return
+        end
+    end
 end)

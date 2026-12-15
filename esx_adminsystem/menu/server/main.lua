@@ -11,6 +11,12 @@ local function validTarget(targetId)
     local id = tonumber(targetId)
     return id and id > 0 and Framework.GetPlayer(id) ~= nil and id or nil
 end
+local SendNotification
+local function requiresPlayerData(source)
+    if Framework.HasPlayerData() then return false end
+    SendNotification(source, 'error', locale('framework_required'))
+    return true
+end
 local function validText(value, maxLength)
     if type(value) ~= 'string' then return nil end
     value = value:match('^%s*(.-)%s*$')
@@ -28,6 +34,7 @@ end
 local function validJob(job, grade)
     grade = tonumber(grade)
     if type(job) ~= 'string' or not job:match('^[%w_-]+$') or not grade or grade < 0 or grade ~= math.floor(grade) then return nil end
+    if Framework.Name == 'standalone' then return nil end
     if ESX.DoesJobExist and not ESX.DoesJobExist(job, grade) then return nil end
     return job, grade
 end
@@ -83,6 +90,7 @@ end
 local function GetFormattedName(source)
     local steamName = GetPlayerName(source) or 'Unknown'
     local charName = Framework.GetCharacterName(source)
+    if Framework.Name == 'standalone' and charName == steamName then return steamName end
     return steamName .. ' (' .. charName .. ')'
 end
 local function LogAction(admin, adminName, action, category, details, target, targetName, adminSource, targetSource)
@@ -97,14 +105,16 @@ local function LogAction(admin, adminName, action, category, details, target, ta
     end
     if AdminSystem.LogMenuAction then AdminSystem.LogMenuAction(adminSource, action, category, details, target, targetName) end
 end
-local function SendNotification(source, type, text)
+function SendNotification(source, type, text)
     if Config.Menu.NotificationSystem == 'nui' then
         TriggerClientEvent('esx_adminsystem:menu:notification', source, type, text)
     elseif Config.Menu.NotificationSystem == 'esx' then
         if Framework.Name == 'esx' then
             TriggerClientEvent('esx:showNotification', source, text)
-        else
+        elseif Framework.Name == 'qb' or Framework.Name == 'qbx' then
             TriggerClientEvent('QBCore:Notify', source, text, type)
+        else
+            TriggerClientEvent('esx_adminsystem:menu:notification', source, type, text)
         end
     elseif Config.Menu.NotificationSystem == 'ox_lib' then
         TriggerClientEvent('ox_lib:notify', source, { type = type, description = text })
@@ -208,8 +218,8 @@ lib.callback.register('esx_adminsystem:menu:getPlayerData', function(source, tar
     local vehiclesCount = 0
     local tasks = 0
     local resultData = nil
-    local phoneEnabled = Config.Menu.PlayerInfoFields.phone and Config.Menu.PhoneNumberTable and Config.Menu.PhoneNumberTable ~= '' and Config.Menu.PhoneNumberColumn and Config.Menu.PhoneNumberColumn ~= ''
-    local vehiclesEnabled = Config.Menu.PlayerInfoFields.vehiclesOwned
+    local phoneEnabled = Framework.HasPlayerData() and Config.Menu.PlayerInfoFields.phone and Config.Menu.PhoneNumberTable and Config.Menu.PhoneNumberTable ~= '' and Config.Menu.PhoneNumberColumn and Config.Menu.PhoneNumberColumn ~= ''
+    local vehiclesEnabled = Framework.HasPlayerData() and Config.Menu.PlayerInfoFields.vehiclesOwned
     if phoneEnabled then tasks = tasks + 1 end
     if vehiclesEnabled then tasks = tasks + 1 end
     local function finishData()
@@ -865,6 +875,7 @@ RegisterNetEvent('esx_adminsystem:menu:setJob')
 AddEventHandler('esx_adminsystem:menu:setJob', function(targetId, job, grade)
     local source = source
     if not HasPermission(source, 'set_job') then return end
+    if requiresPlayerData(source) then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     job, grade = validJob(job, grade or 0)
@@ -904,6 +915,7 @@ RegisterNetEvent('esx_adminsystem:menu:setMoney')
 AddEventHandler('esx_adminsystem:menu:setMoney', function(targetId, moneyType, amount)
     local source = source
     if not HasPermission(source, 'set_money') then return end
+    if requiresPlayerData(source) then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
@@ -920,6 +932,7 @@ RegisterNetEvent('esx_adminsystem:menu:removeMoney')
 AddEventHandler('esx_adminsystem:menu:removeMoney', function(targetId, moneyType, amount)
     local source = source
     if not HasPermission(source, 'remove_money') then return end
+    if requiresPlayerData(source) then return end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
@@ -936,6 +949,7 @@ RegisterNetEvent('esx_adminsystem:menu:giveItem')
 AddEventHandler('esx_adminsystem:menu:giveItem', function(targetId, itemName, count)
     local source = source
     if not HasPermission(source, 'give_item') then return end
+    if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return SendNotification(source, 'error', locale('inventory_required')) end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
@@ -952,6 +966,7 @@ RegisterNetEvent('esx_adminsystem:menu:removeItem')
 AddEventHandler('esx_adminsystem:menu:removeItem', function(targetId, itemName, count)
     local source = source
     if not HasPermission(source, 'remove_item') then return end
+    if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return SendNotification(source, 'error', locale('inventory_required')) end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(targetId)
@@ -977,6 +992,7 @@ RegisterNetEvent('esx_adminsystem:menu:clearInventory')
 AddEventHandler('esx_adminsystem:menu:clearInventory', function(targetId)
     local source = source
     if not HasPermission(source, 'clear_inventory') then return end
+    if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return SendNotification(source, 'error', locale('inventory_required')) end
     targetId = validTarget(targetId)
     if not targetId then return SendNotification(source, 'error', locale('player_not_found')) end
     Framework.ClearInventory(targetId)
@@ -1111,6 +1127,7 @@ lib.callback.register('esx_adminsystem:menu:getAllItems', function(source)
 end)
 lib.callback.register('esx_adminsystem:menu:getVehicles', function(source)
     if not HasPermission(source, 'manage_vehicles') then return {} end
+    if not Framework.HasPlayerData() then return {} end
     local vehTable = Framework.GetVehiclesTable()
     local vehOwnerCol = Framework.GetVehicleOwnerColumn()
     local vehDataCol = Framework.GetVehicleDataColumn()
@@ -1160,6 +1177,7 @@ RegisterNetEvent('esx_adminsystem:menu:removeVehicle')
 AddEventHandler('esx_adminsystem:menu:removeVehicle', function(plate)
     local source = source
     if not HasPermission(source, 'manage_vehicles') then return end
+    if requiresPlayerData(source) then return end
     plate = validPlate(plate)
     if not plate then return end
     MySQL.Async.execute('DELETE FROM ' .. Framework.GetVehiclesTable() .. ' WHERE plate = ?', { plate })
@@ -1171,6 +1189,7 @@ RegisterNetEvent('esx_adminsystem:menu:changePlate')
 AddEventHandler('esx_adminsystem:menu:changePlate', function(oldPlate, newPlate)
     local source = source
     if not HasPermission(source, 'manage_vehicles') then return end
+    if requiresPlayerData(source) then return end
     oldPlate, newPlate = validPlate(oldPlate), validPlate(newPlate)
     if not oldPlate or not newPlate then return end
     MySQL.Async.execute('UPDATE ' .. Framework.GetVehiclesTable() .. ' SET plate = ? WHERE plate = ?', { newPlate, oldPlate })
@@ -1182,6 +1201,7 @@ RegisterNetEvent('esx_adminsystem:menu:addVehicle')
 AddEventHandler('esx_adminsystem:menu:addVehicle', function(playerId, model, plate)
     local source = source
     if not HasPermission(source, 'manage_vehicles') then return end
+    if requiresPlayerData(source) then return end
     playerId = validTarget(playerId)
     if not playerId then return SendNotification(source, 'error', locale('player_not_found')) end
     local Player = Framework.GetPlayer(playerId)
@@ -1265,6 +1285,7 @@ lib.callback.register('esx_adminsystem:menu:getWeeklyStats', function(source)
 end)
 lib.callback.register('esx_adminsystem:menu:getTopPlayers', function(source)
     if not IsAdmin(source) then return {} end
+    if not Framework.HasPlayerData() then return { richest = {}, newest = {} } end
     local result = { richest = {}, newest = {} }
     local onlinePlayers = Framework.GetAllPlayers()
     local onlineDict = {}
@@ -1331,6 +1352,7 @@ lib.callback.register('esx_adminsystem:menu:getTopPlayers', function(source)
 end)
 lib.callback.register('esx_adminsystem:menu:getJobStats', function(source)
     if not IsAdmin(source) then return {} end
+    if not Framework.HasPlayerData() then return {} end
     local p = promise.new()
     local allJobs = Framework.GetAllJobs()
     local usersTable = Framework.GetUsersTable()
@@ -1400,6 +1422,7 @@ lib.callback.register('esx_adminsystem:menu:getPlayerBans', function(source, tar
 end)
 lib.callback.register('esx_adminsystem:menu:getOfflinePlayers', function(source)
     if not IsAdmin(source) or not HasPermission(source, 'offline_players') then return {} end
+    if not Framework.HasPlayerData() then return {} end
     local onlinePlayers = Framework.GetAllPlayers()
     local onlineIds = {}
     for _, playerObj in pairs(onlinePlayers) do
@@ -1463,6 +1486,7 @@ lib.callback.register('esx_adminsystem:menu:getOfflinePlayers', function(source)
 end)
 lib.callback.register('esx_adminsystem:menu:getOfflinePlayerData', function(source, identifier)
     if not IsAdmin(source) or not HasPermission(source, 'offline_players') then return nil end
+    if not Framework.HasPlayerData() then return nil end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return nil end
     local p = promise.new()
     local result = {}
@@ -1603,6 +1627,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineSetJob')
 AddEventHandler('esx_adminsystem:menu:offlineSetJob', function(identifier, job, grade)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_job') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     job, grade = validJob(job, grade or 0)
@@ -1631,7 +1656,14 @@ AddEventHandler('esx_adminsystem:menu:offlineSetGroup', function(identifier, gro
     if isOnlineIdentifier(identifier) then return end
     group = AdminSystem.NormalizeGroup(group)
     if not AdminSystem.IsAllowedSetGroup(group) then return SendNotification(source, 'error', locale('invalid_group')) end
-    if Framework.Name == 'esx' then
+    if Framework.Name == 'standalone' then
+        local oldGroup = AdminSystem.GetStoredGroup({ identifier }) or 'user'
+        local allowed, reason = AdminSystem.CanManageGroup(Framework.GetGroup(source), oldGroup, group, false)
+        if not allowed then return SendNotification(source, 'error', locale(reason)) end
+        if not AdminSystem.SetStoredGroup({ identifier }, group) then return SendNotification(source, 'error', locale('invalid_group')) end
+        LogAction(Framework.GetIdentifier(source), GetFormattedName(source), 'set_group', 'management', 'Offline set group to ' .. group, identifier, '', source, nil)
+        return SendNotification(source, 'success', locale('offline_group_updated', group))
+    elseif Framework.Name == 'esx' then
         local usersTable = Framework.GetUsersTable()
         local idCol = Framework.GetIdentifierColumn()
         MySQL.Async.fetchAll('SELECT `group` FROM users WHERE identifier = ?', {identifier}, function(rows)
@@ -1664,6 +1696,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineSetMoney')
 AddEventHandler('esx_adminsystem:menu:offlineSetMoney', function(identifier, moneyType, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_money') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or not validAccount(moneyType) or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
@@ -1690,6 +1723,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineRemoveMoney')
 AddEventHandler('esx_adminsystem:menu:offlineRemoveMoney', function(identifier, moneyType, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_remove_money') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or not validAccount(moneyType) or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
@@ -1717,6 +1751,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineGiveItem')
 AddEventHandler('esx_adminsystem:menu:offlineGiveItem', function(identifier, itemName, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_give_item') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
@@ -1749,6 +1784,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineRemoveItem')
 AddEventHandler('esx_adminsystem:menu:offlineRemoveItem', function(identifier, itemName, amount)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_remove_item') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(itemName) ~= 'string' or not itemName:match('^[%w_%-]+$') or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     amount = positiveAmount(amount)
@@ -1781,6 +1817,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineSpawnVehicle')
 AddEventHandler('esx_adminsystem:menu:offlineSpawnVehicle', function(identifier, vehicleModel, plateStr)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_give_vehicle') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     vehicleModel = validModel(vehicleModel)
@@ -1818,6 +1855,7 @@ RegisterNetEvent('esx_adminsystem:menu:offlineSetPos')
 AddEventHandler('esx_adminsystem:menu:offlineSetPos', function(identifier, coords)
     local source = source
     if not IsAdmin(source) or not HasPermission(source, 'offline_set_position') then return end
+    if requiresPlayerData(source) then return end
     if type(identifier) ~= 'string' or not identifier:match('^[%w:._%-]+$') or type(coords) ~= 'table' or #identifier > 255 then return end
     if isOnlineIdentifier(identifier) then return end
     local x, y, z = tonumber(coords.x), tonumber(coords.y), tonumber(coords.z)

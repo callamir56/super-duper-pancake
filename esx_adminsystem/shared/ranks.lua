@@ -44,10 +44,10 @@ function AdminSystem.IsTopGroup(group)
 end
 
 function AdminSystem.IsAllowedSetGroup(group)
-    local name = AdminSystem.NormalizeGroup(group)
+    local name = AdminSystem.ResolveGroup(group)
     if not name then return false end
     for _, entry in ipairs(Config.AllowedSetGroups or {}) do
-        if AdminSystem.NormalizeGroup(entry) == name then return true end
+        if AdminSystem.ResolveGroup(entry) == name then return true end
     end
     return false
 end
@@ -91,15 +91,84 @@ function AdminSystem.GetIdentifierGroup(identifiers)
     return nil
 end
 
-function AdminSystem.GetPlayerGroup(source)
-    if not source or tonumber(source) == nil or tonumber(source) <= 0 then return 'user' end
-    local explicit = AdminSystem.GetIdentifierGroup(GetPlayerIdentifiers(source) or {})
-    if explicit then return explicit end
-    local framework = ESX or exports['es_extended']:getSharedObject()
-    local player = framework.GetPlayerFromId and framework.GetPlayerFromId(source)
-    if player then
-        if player.getGroup then return AdminSystem.NormalizeGroup(player.getGroup()) or 'user' end
-        if player.group then return AdminSystem.NormalizeGroup(player.group) or 'user' end
+local storedGroups = {}
+local sessionGroups = {}
+
+local function rankKey(identifier)
+    return 'esx_adminsystem:rank:' .. identifier
+end
+
+function AdminSystem.GetStoredGroup(identifiers)
+    for _, identifier in ipairs(identifiers or {}) do
+        local group = storedGroups[identifier]
+        if group == nil and type(GetResourceKvpString) == 'function' then
+            local ok, value = pcall(GetResourceKvpString, rankKey(identifier))
+            if ok and value and value ~= '' then group = value end
+        end
+        if group then
+            group = AdminSystem.ResolveGroup(group)
+            if AdminSystem.IsAllowedSetGroup(group) then return group end
+        end
     end
-    return 'user'
+end
+
+function AdminSystem.SetStoredGroup(identifiers, group)
+    group = AdminSystem.ResolveGroup(group)
+    if not AdminSystem.IsAllowedSetGroup(group) then return false end
+    for _, identifier in ipairs(identifiers or {}) do
+        storedGroups[identifier] = group
+        if type(SetResourceKvp) == 'function' then pcall(SetResourceKvp, rankKey(identifier), group) end
+    end
+    if type(FlushResourceKvp) == 'function' then pcall(FlushResourceKvp) end
+    return true
+end
+
+function AdminSystem.SetSessionGroup(source, group)
+    source = tonumber(source)
+    if not source or source <= 0 or not AdminSystem.IsAllowedSetGroup(group) then return false end
+    sessionGroups[source] = AdminSystem.ResolveGroup(group)
+    return true
+end
+
+if IsDuplicityVersion() then
+    AddEventHandler('playerDropped', function()
+        local src = tonumber(source)
+        if src then sessionGroups[src] = nil end
+    end)
+end
+
+function AdminSystem.GetAceGroup(source)
+    if type(IsPlayerAceAllowed) ~= 'function' or not AdminSystem.IsPlayerOnline(source) then return nil end
+    local hierarchy = Config.GroupHierarchy or {}
+    for index = #hierarchy, 2, -1 do
+        local group = AdminSystem.ResolveGroup(hierarchy[index])
+        if group then
+            local allowed = IsPlayerAceAllowed(source, 'esx_adminsystem.' .. group) or IsPlayerAceAllowed(source, 'group.' .. group)
+            if allowed then return group end
+            for alias, canonical in pairs(AdminSystem.GroupAliases) do
+                if canonical == group and (IsPlayerAceAllowed(source, 'esx_adminsystem.' .. alias) or IsPlayerAceAllowed(source, 'group.' .. alias)) then return group end
+            end
+        end
+    end
+    return nil
+end
+
+function AdminSystem.GetPlayerGroup(source)
+    source = tonumber(source)
+    if not source or source <= 0 or not AdminSystem.IsPlayerOnline(source) then return 'user' end
+    local identifiers = type(GetPlayerIdentifiers) == 'function' and GetPlayerIdentifiers(source) or {}
+    local explicit = AdminSystem.GetIdentifierGroup(identifiers)
+    if explicit then return explicit end
+    local framework = AdminSystem.GetESX and AdminSystem.GetESX()
+    if framework and type(framework.GetPlayerFromId) == 'function' then
+        local player = framework.GetPlayerFromId(source)
+        if player then
+            if type(player.getGroup) == 'function' then return AdminSystem.NormalizeGroup(player.getGroup()) or 'user' end
+            if player.group then return AdminSystem.NormalizeGroup(player.group) or 'user' end
+        end
+    end
+    if sessionGroups[source] then return sessionGroups[source] end
+    local stored = AdminSystem.GetStoredGroup(AdminSystem.GetStableIdentifiers(source))
+    if stored then return stored end
+    return AdminSystem.GetAceGroup(source) or 'user'
 end

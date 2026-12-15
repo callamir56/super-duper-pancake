@@ -19,7 +19,7 @@ class Integration(unittest.TestCase):
         cls.lua.execute((ROOT / 'tests/mock_server.lua').read_text())
         cls.lua.execute("""Test.seedFrameworkCommands({'vanish','setarmor','healall','heal','car','removecar','setcoords','tp','setjob','cardel','dv','fix','repair','setmoney','giveaccountmoney','removeaccountmoney','giveitem','giveammo','giveweaponcomponent','clear','cls','clearall','clsall','refreshjobs','clearinventory','clearloadout','addadmin','save','saveall','coords','tpm','goto','bring','kill','freeze','unfreeze','noclip','players','kick','pskin','clrinv','clrlo','giveweapon'})""")
         for relative in [
-            'config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua',
+            'shared/compat.lua', 'locales/en.lua', 'config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua',
             'server/functions.lua', 'server/main.lua', 'menu/server/database.lua', 'menu/server/main.lua',
         ]:
             cls.lua.execute((RESOURCE / relative).read_text())
@@ -43,7 +43,7 @@ class Integration(unittest.TestCase):
         runtime = LuaRuntime(unpack_returned_tuples=True)
         runtime.execute((ROOT / 'tests/mock_server.lua').read_text())
         runtime.execute("IsDuplicityVersion = function() return false end; Test.nui = {}; Test.serverEvents = {}; Test.nuiMessages = {}; RegisterNUICallback = function(name, cb) Test.nui[name] = cb end; ESX.GetPlayerData = function() return {} end")
-        for relative in ['config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua', 'client/main.lua', 'menu/client/main.lua']:
+        for relative in ['shared/compat.lua', 'locales/en.lua', 'config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua', 'client/main.lua', 'menu/client/main.lua']:
             runtime.execute((RESOURCE / relative).read_text())
         return runtime
 
@@ -453,6 +453,9 @@ class Integration(unittest.TestCase):
         self.assertIn("'menu/server/database.lua'", manifest)
         self.assertLess(manifest.index("'menu/server/database.lua'"), manifest.index("'menu/server/main.lua'"))
         self.assertNotIn('WaveShield', manifest)
+        self.assertNotIn('@es_extended', manifest)
+        self.assertNotIn("dependencies { 'es_extended'", manifest)
+        self.assertIn("'shared/compat.lua'", manifest)
         self.assertIn("ui_page 'html/index.html'", manifest)
         self.assertEqual(list(ROOT.glob('*/fxmanifest.lua')), [RESOURCE / 'fxmanifest.lua'])
 
@@ -531,3 +534,143 @@ class Integration(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StandaloneIntegration(unittest.TestCase):
+    def runtime(self, client=False, kvp=None, native_locale=False):
+        runtime = LuaRuntime(unpack_returned_tuples=True)
+        runtime.execute((ROOT / 'tests/mock_server.lua').read_text())
+        runtime.execute("""Test.frameworkObject = ESX; ESX = nil; exports = setmetatable({}, { __index = function(_, name) if name == 'es_extended' then Test.exportAttempts[#Test.exportAttempts + 1] = name; error('es_extended is not installed') end return {} end }); Test.resources = {}; if not IsDuplicityVersion() then end""")
+        if kvp:
+            for key, value in kvp.items():
+                runtime.execute(f'Test.kvp[{json.dumps(key)}] = {json.dumps(value)}')
+        if native_locale:
+            runtime.execute('TranslateCap = nil; Translate = nil')
+        if client:
+            runtime.execute("IsDuplicityVersion = function() return false end; Test.nui = {}; RegisterNUICallback = function(name, cb) Test.nui[name] = cb end")
+        files = ['shared/compat.lua', 'locales/en.lua', 'config.lua', 'shared/ranks.lua', 'menu/shared/config.lua', 'menu/shared/framework.lua']
+        if client:
+            files += ['client/main.lua', 'menu/client/main.lua']
+        else:
+            files += ['server/functions.lua', 'server/main.lua', 'menu/server/database.lua', 'menu/server/main.lua']
+        for relative in files:
+            runtime.execute((RESOURCE / relative).read_text())
+        if not client:
+            runtime.execute('Config.AdminLogConsole = false; Test.readyNow()')
+        return runtime
+
+    def test_console_addadmin_persists_and_unlocks_menu_after_duty(self):
+        lua = self.runtime()
+        self.assertEqual(lua.eval('Framework.Name'), 'standalone')
+        self.assertEqual(lua.eval("Test.call('esx_adminsystem:menu:getMyGroup', 3)"), 'user')
+        lua.execute("Test.commands.addadmin(0, {'3', 'founder'})")
+        self.assertEqual(lua.eval('Framework.GetGroup(3)'), 'founder')
+        self.assertEqual(lua.eval("Test.kvp['esx_adminsystem:rank:license:account3']"), 'founder')
+        self.assertEqual(lua.eval("Test.kvp['esx_adminsystem:rank:steam:3']"), 'founder')
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.executed) do if c == 'add_principal identifier.license:account3 group.founder' then return true end end return false end)()"))
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.prints) do if c:find('Set Player3 to group founder', 1, true) then return true end end return false end)()"))
+        self.assertIsNotNone(lua.eval("Test.lastEvent('esx_adminsystem:menu:notification', 3)"))
+        self.assertFalse(lua.eval('AdminSystem.IsMenuAllowed(3)'))
+        lua.execute('Test.commands.aa(3, {})')
+        self.assertTrue(lua.eval('AdminSystem.IsOnDuty(3)'))
+        self.assertTrue(lua.eval("Test.call('esx_adminsystem:menu:checkDuty', 3)"))
+        self.assertEqual(lua.eval("Test.call('esx_adminsystem:menu:getMyGroup', 3)"), 'founder')
+        self.assertTrue(lua.eval("Test.call('esx_adminsystem:menu:getMyPermissions', 3).set_group"))
+        self.assertEqual(len(lua.eval("Test.call('esx_adminsystem:menu:getPlayers', 3)")), 5)
+        self.assertEqual(lua.eval("Framework.GetIdentifier(3)"), 'license:account3')
+        self.assertEqual(lua.eval("Test.call('esx_adminsystem:menu:getPlayerData', 3, 3).uuid"), 'license:account3')
+        self.assertIsNone(lua.eval("Test.hasQuery('SELECT COUNT(*) FROM owned_vehicles')"))
+        self.assertEqual(lua.eval('#Test.exportAttempts'), 0)
+
+    def test_console_demotion_removes_duty_and_persists_user(self):
+        lua = self.runtime()
+        lua.execute("Test.commands.addadmin(0, {'3', 'founder'}); Test.commands.aa(3, {}); Test.commands.addadmin(0, {'3', 'user'}); Test.commands.aa(3, {}); Test.commands.clear(3, {}); Test.commands.cls(3, {})")
+        self.assertEqual(lua.eval('Framework.GetGroup(3)'), 'user')
+        self.assertEqual(lua.eval("Test.kvp['esx_adminsystem:rank:license:account3']"), 'user')
+        self.assertFalse(lua.eval('AdminSystem.IsOnDuty(3)'))
+        self.assertFalse(lua.eval("Test.call('esx_adminsystem:menu:checkDuty', 3)"))
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.executed) do if c == 'remove_principal identifier.license:account3 group.founder' then return true end end return false end)()"))
+        self.assertEqual(lua.eval("Test.lastEvent('chat:clear', 3).target"), 3)
+
+    def test_ace_and_config_can_bootstrap_standalone_staff(self):
+        lua = self.runtime()
+        lua.execute("Test.aces[4] = { ['esx_adminsystem.director'] = true }; Test.commands.aa(4, {})")
+        self.assertEqual(lua.eval('Framework.GetGroup(4)'), 'director')
+        self.assertTrue(lua.eval('AdminSystem.IsMenuAllowed(4)'))
+        lua.execute("Config.Menu.AdminIdentifiers['license:explicit'] = 'owner'")
+        self.assertEqual(lua.eval('Framework.GetGroup(4)'), 'founder')
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.executed) do if c == 'add_ace group.director esx_adminsystem.director allow' then return true end end return false end)()"))
+
+    def test_standalone_menu_guards_framework_only_features(self):
+        lua = self.runtime()
+        lua.execute("Config.Menu.AdminIdentifiers['license:account1'] = 'founder'; Test.commands.aa(1, {}); Test.emit('esx_adminsystem:menu:setJob', 1, 3, 'police', 1)")
+        self.assertEqual(len(lua.eval("Test.call('esx_adminsystem:menu:getAllJobs', 1)")), 0)
+        self.assertEqual(len(lua.eval("Test.call('esx_adminsystem:menu:getVehicles', 1)")), 0)
+        self.assertEqual(len(lua.eval("Test.call('esx_adminsystem:menu:getOfflinePlayers', 1)")), 0)
+        self.assertEqual(len(lua.eval("Test.call('esx_adminsystem:menu:getTopPlayers', 1).richest")), 0)
+        self.assertIsNone(lua.eval("Test.hasQuery('FROM users')"))
+        self.assertIsNone(lua.eval("Test.hasQuery('FROM players')"))
+        self.assertEqual(lua.eval("Test.lastEvent('esx_adminsystem:menu:notification', 1).data[2]"), 'framework_required')
+
+    def test_invalid_console_target_and_group_do_not_succeed(self):
+        lua = self.runtime()
+        lua.execute("Test.commands.addadmin(0, {'999', 'founder'})")
+        self.assertEqual(lua.eval('Test.lastError'), 'commanderror_invalidplayerid')
+        lua.execute("Test.commands.addadmin(0, {'3', 'invalid'})")
+        self.assertEqual(lua.eval('Framework.GetGroup(3)'), 'user')
+        self.assertIsNone(lua.eval("Test.kvp['esx_adminsystem:rank:license:account3']"))
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.prints) do if c:find('not allowed', 1, true) then return true end end return false end)()"))
+        self.assertTrue(lua.eval('Test.commandRestrictions.addadmin'))
+        lua.execute('Test.commands.addadmin(0, {})')
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.prints) do if c:find('Usage: addadmin', 1, true) then return true end end return false end)()"))
+
+    def test_rank_survives_a_fresh_resource_runtime(self):
+        first = self.runtime()
+        first.execute("Test.commands.addadmin(0, {'3', 'director'})")
+        rank = first.eval("Test.kvp['esx_adminsystem:rank:license:account3']")
+        second = self.runtime(kvp={'esx_adminsystem:rank:license:account3': rank})
+        self.assertEqual(second.eval('Framework.GetGroup(3)'), 'director')
+        second.execute('Test.commands.aa(3, {})')
+        self.assertTrue(second.eval('AdminSystem.IsMenuAllowed(3)'))
+
+    def test_optional_esx_can_start_later(self):
+        lua = self.runtime()
+        self.assertEqual(lua.eval('Framework.Name'), 'standalone')
+        lua.execute("Test.resources.es_extended = 'started'; exports = setmetatable({}, { __index = function(_, name) if name == 'es_extended' then return {getSharedObject=function() return Test.frameworkObject end} end return {} end }); Test.emit('onResourceStart', nil, 'es_extended'); Test.runTimers()")
+        self.assertEqual(lua.eval('Framework.Name'), 'esx')
+        self.assertEqual(lua.eval('Framework.GetGroup(1)'), 'founder')
+        lua.execute("Test.resources.es_extended = 'stopped'; Test.emit('onResourceStop', nil, 'es_extended')")
+        self.assertEqual(lua.eval('Framework.Name'), 'standalone')
+        self.assertEqual(lua.eval('Framework.GetGroup(1)'), 'user')
+
+    def test_client_loads_without_esx_and_registers_native_fallbacks(self):
+        lua = self.runtime(client=True)
+        self.assertEqual(lua.eval('Framework.Name'), 'standalone')
+        self.assertEqual(len(lua.eval('ESX.GetPlayerData()')), 0)
+        self.assertFalse(lua.eval('AdminSystem.IsClientOnDuty()'))
+        self.assertIsNotNone(lua.eval('Test.commands.amenu_f9'))
+        self.assertIsNotNone(lua.eval("Test.events['esx_adminsystem:spawnVehicle'][1]"))
+        self.assertIsNotNone(lua.eval("Test.events['esx_adminsystem:giveWeapon'][1]"))
+        self.assertEqual(lua.eval('#Test.exportAttempts'), 0)
+
+    def test_standalone_reconnect_restores_ace_and_session_is_cleared(self):
+        lua = self.runtime()
+        lua.execute("Test.commands.addadmin(0, {'3', 'director'}); Test.commands.aa(3, {}); Test.emit('playerDropped', 3); Test.executed = {}; Test.emit('playerJoining', 3); Test.runTimers()")
+        self.assertFalse(lua.eval('AdminSystem.IsOnDuty(3)'))
+        self.assertEqual(lua.eval('Framework.GetGroup(3)'), 'director')
+        self.assertTrue(lua.eval("(function() for _, c in ipairs(Test.executed) do if c == 'add_principal identifier.license:account3 group.director' then return true end end return false end)()"))
+
+    def test_command_locale_does_not_require_esx_imports(self):
+        lua = self.runtime(native_locale=True)
+        self.assertEqual(lua.eval("TranslateCap('admin_not_on_duty')"), 'You are not on duty! Use /aa to enable admin duty.')
+        self.assertEqual(lua.eval("TranslateCap('commanderror_argumentmismatch', 1, 2)"), 'Invalid argument count (passed 1, wanted 2)')
+
+    def test_standalone_core_commands_use_native_events(self):
+        lua = self.runtime()
+        lua.execute("Test.commands.addadmin(0, {'3', 'founder'}); Test.commands.aa(3, {}); Test.commands.heal(3, {'4'}); Test.commands.noclip(3, {}); Test.commands.kick(0, {'5', 'native reason'}); Test.commands.clear(4, {})")
+        self.assertEqual(lua.eval("Test.lastEvent('esx_adminsystem:menu:heal', 4).target"), 4)
+        self.assertEqual(lua.eval("Test.lastEvent('esx_adminsystem:menu:toggleNoclip', 3).target"), 3)
+        self.assertEqual(lua.eval('Test.drops[1].id'), 5)
+        self.assertEqual(lua.eval('Test.drops[1].reason'), 'native reason')
+        self.assertEqual(lua.eval("Test.lastEvent('chat:clear', 4).target"), 4)
+        self.assertEqual(lua.eval('#Test.exportAttempts'), 0)

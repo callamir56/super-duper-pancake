@@ -1,4 +1,4 @@
-Test = { events = {}, callbacks = {}, commands = {}, esxCommands = {}, esxWarnings = {}, nativeRegistrations = {}, commandOwners = {}, executed = {}, prints = {}, notifications = {}, queries = {}, sent = {}, drops = {}, buckets = {}, vehicles = {}, seats = {}, playerEvents = {}, timers = {}, resources = {}, fixtures = {}, ready = {} }
+Test = { events = {}, callbacks = {}, commands = {}, esxCommands = {}, esxWarnings = {}, nativeRegistrations = {}, commandOwners = {}, executed = {}, prints = {}, notifications = {}, queries = {}, sent = {}, drops = {}, buckets = {}, vehicles = {}, seats = {}, playerEvents = {}, timers = {}, resources = {}, fixtures = {}, ready = {}, kvp = {}, aces = {}, exportAttempts = {} }
 
 local function player(id, group)
     local p = { source = id, identifier = 'char1:account' .. id, name = 'Player' .. id, group = group, inventory = {}, loadout = {} }
@@ -54,7 +54,11 @@ function SetNuiFocus(...) Test.focus = {...} end
 function TriggerServerEvent(name, ...) Test.serverEvents = Test.serverEvents or {}; Test.serverEvents[#Test.serverEvents + 1] = { name = name, data = {...} } end
 function RegisterKeyMapping(command, description, mapper, key) Test.keyMappings = Test.keyMappings or {}; Test.keyMappings[command] = key end
 function LoadResourceFile() return nil end
-function GetEntityCoords(id) return { x = id * 10, y = 2, z = 3 } end
+function GetEntityCoords(id) if Test.players[id] and Test.players[id].coords then return Test.players[id].coords end return { x = id * 10, y = 2, z = 3 } end
+function SetEntityCoords(id, x, y, z) if Test.players[id] then Test.players[id].coords = { x = x, y = y, z = z } end end
+function GetResourceKvpString(key) return Test.kvp[key] end
+function SetResourceKvp(key, value) Test.kvp[key] = value end
+function IsPlayerAceAllowed(source, ace) return Test.aces[source] and Test.aces[source][ace] == true end
 function GetEntityHealth() return 200 end
 function GetEntityHeading() return 90 end
 function GetPedArmour() return 100 end

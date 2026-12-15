@@ -4,15 +4,14 @@ game 'gta5'
 
 name 'esx_adminsystem'
 author 'Sepehr Karimi - Team DevKrimi; TR (integrated admin menu)'
-version '1.1.1'
+version '1.1.2'
 license 'LGPL-3.0-or-later'
-description 'Persian Vice Admin - unified ESX administration system and admin menu'
+description 'Persian Vice Admin - standalone administration system and admin menu with optional ESX integration'
 url 'https://github.com/callamir56/super-duper-pancake'
 
 shared_scripts {
-    '@es_extended/imports.lua',
-    '@es_extended/locale.lua',
     '@ox_lib/init.lua',
+    'shared/compat.lua',
     'locales/*.lua',
     'config.lua',
     'shared/ranks.lua',
@@ -47,4 +46,4 @@ files {
     'locales/en.json',
 }
 
-dependencies { 'es_extended', 'oxmysql', 'ox_lib' }
+dependencies { 'oxmysql', 'ox_lib' }

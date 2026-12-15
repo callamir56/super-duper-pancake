@@ -63,4 +63,6 @@ Locales['en'] = {
     command_setjob_job = 'Job name',
     not_in_vehicle = 'You are not in a vehicle',
     invalid_player_id = 'Invalid player ID or player not online',
+    framework_required = 'This feature requires ESX player data.',
+    inventory_required = 'This feature requires a supported inventory system.',
 }

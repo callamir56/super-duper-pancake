@@ -1,9 +1,5 @@
 Framework = {}
-Framework.Name = 'esx'
-local ESX = exports['es_extended']:getSharedObject()
-AddEventHandler('onResourceStart', function(resource)
-    if resource == 'es_extended' then ESX = exports['es_extended']:getSharedObject() end
-end)
+Framework.Name = AdminSystem.HasESX() and 'esx' or 'standalone'
 local QBCore = nil
 
 local function detectInventory()
@@ -14,23 +10,25 @@ local function detectInventory()
     elseif GetResourceState('core_inventory') == 'started' then
         Config.Menu.InventorySystem = 'core_inventory'
     else
-        Config.Menu.InventorySystem = 'esx'
+        Config.Menu.InventorySystem = AdminSystem.HasESX() and 'esx' or 'standalone'
     end
 end
 
 detectInventory()
 AddEventHandler('onResourceStart', function(resource)
-    if resource == 'ox_inventory' or resource == 'qs-inventory' or resource == 'core_inventory' then detectInventory() end
+    if resource == 'es_extended' or resource == 'ox_inventory' or resource == 'qs-inventory' or resource == 'core_inventory' then detectInventory() end
 end)
 AddEventHandler('onResourceStop', function(resource)
-    if resource == 'ox_inventory' or resource == 'qs-inventory' or resource == 'core_inventory' then detectInventory() end
+    if resource == 'es_extended' or resource == 'ox_inventory' or resource == 'qs-inventory' or resource == 'core_inventory' then detectInventory() end
 end)
 
 if IsDuplicityVersion() then
+    function Framework.HasPlayerData() return Framework.Name ~= 'standalone' end
+
     function Framework.GetPlayer(source)
         source = tonumber(source)
         if not source or source <= 0 then return nil end
-        if Framework.Name == 'esx' then
+        if Framework.Name == 'esx' or Framework.Name == 'standalone' then
             return ESX.GetPlayerFromId(source)
         elseif Framework.Name == 'qb' then
             return QBCore.Functions.GetPlayer(source)
@@ -41,7 +39,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetIdentifier(source)
-        if Framework.Name == 'esx' then
+        if Framework.Name == 'esx' or Framework.Name == 'standalone' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if xPlayer then return xPlayer.identifier or (xPlayer.getIdentifier and xPlayer.getIdentifier()) end
             return nil
@@ -57,9 +55,9 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetCharacterName(source)
-        if Framework.Name == 'esx' then
+        if Framework.Name == 'esx' or Framework.Name == 'standalone' then
             local xPlayer = ESX.GetPlayerFromId(source)
-            if xPlayer then return xPlayer.getName() end
+            if xPlayer and xPlayer.getName then return xPlayer.getName() end
             return GetPlayerName(source) or 'Unknown'
         else
             local Player = Framework.GetPlayer(source)
@@ -74,6 +72,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetPlayerMoney(source)
+        if Framework.Name == 'standalone' then return 0, 0, 0 end
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if not xPlayer then return 0, 0, 0 end
@@ -99,6 +98,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetPlayerJob(source)
+        if Framework.Name == 'standalone' then return 'unemployed', 'Unemployed', 0, '0' end
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if not xPlayer then return 'unemployed', 'Unemployed', 0, '0' end
@@ -117,6 +117,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetPlayerJob2(source)
+        if Framework.Name == 'standalone' then return 'none', 'None', 0, '0' end
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if not xPlayer then return 'none', 'None', 0, '0' end
@@ -137,6 +138,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.SetJob(source, job, grade)
+        if Framework.Name == 'standalone' then return false end
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if xPlayer then xPlayer.setJob(job, grade or 0) end
@@ -147,12 +149,8 @@ if IsDuplicityVersion() then
     end
 
     function Framework.SetGroup(source, group)
-        if Framework.Name == 'esx' then
-            local xPlayer = ESX.GetPlayerFromId(source)
-            if xPlayer then
-                if AdminSystem.SetPlayerGroup then return AdminSystem.SetPlayerGroup(source, group) end
-                xPlayer.setGroup(group)
-            end
+        if Framework.Name == 'esx' or Framework.Name == 'standalone' then
+            return AdminSystem.SetPlayerGroup and AdminSystem.SetPlayerGroup(source, group) or false
         else
             local license = GetPlayerIdentifierByType(source, 'license')
             if license then
@@ -162,14 +160,14 @@ if IsDuplicityVersion() then
                     ExecuteCommand(('remove_principal identifier.license:%s qbcore.%s'):format(licenseHash, oldGroup))
                 end
                 ExecuteCommand(('add_principal identifier.license:%s qbcore.%s'):format(licenseHash, group))
-                print(('[esx_adminsystem] ^2Set group for license:%s to qbcore.%s^7'):format(licenseHash, group))
-            else
-                print('[esx_adminsystem] ^1ERROR: Could not find license identifier for source ' .. tostring(source) .. '^7')
+                return true
             end
         end
+        return false
     end
 
     function Framework.AddMoney(source, moneyType, amount)
+        if Framework.Name == 'standalone' then return false end
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if xPlayer then xPlayer.addAccountMoney(moneyType, amount) end
@@ -185,6 +183,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.RemoveMoney(source, moneyType, amount)
+        if Framework.Name == 'standalone' then return false end
         if Framework.Name == 'esx' then
             local xPlayer = ESX.GetPlayerFromId(source)
             if xPlayer then xPlayer.removeAccountMoney(moneyType, amount) end
@@ -200,8 +199,15 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetAllPlayers()
+        if Framework.Name == 'standalone' then return ESX.GetExtendedPlayers() end
         if Framework.Name == 'esx' then
-            return ESX.GetExtendedPlayers()
+            if type(ESX.GetExtendedPlayers) == 'function' then return ESX.GetExtendedPlayers() end
+            local players = {}
+            for _, id in ipairs(AdminSystem.GetPlayerIds()) do
+                local player = ESX.GetPlayerFromId(id)
+                if player then players[#players + 1] = player end
+            end
+            return players
         elseif Framework.Name == 'qb' then
             return QBCore.Functions.GetQBPlayers()
         elseif Framework.Name == 'qbx' then
@@ -219,7 +225,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetPlayerSource(playerObj)
-        if Framework.Name == 'esx' then
+        if Framework.Name == 'esx' or Framework.Name == 'standalone' then
             return playerObj.source
         else
             return playerObj.PlayerData.source
@@ -227,9 +233,9 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetPlayerCoords(source)
-        if Framework.Name == 'esx' then
+        if Framework.Name == 'esx' or Framework.Name == 'standalone' then
             local xPlayer = ESX.GetPlayerFromId(source)
-            if xPlayer then return xPlayer.getCoords(true) end
+            if xPlayer and xPlayer.getCoords then return xPlayer.getCoords(true) end
         end
         local ped = GetPlayerPed(source)
         if ped and ped ~= 0 then
@@ -239,6 +245,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetAllJobs()
+        if Framework.Name == 'standalone' then return {} end
         if Framework.Name == 'esx' then
             return (ESX.GetJobs and ESX.GetJobs()) or ESX.Jobs or {}
         elseif Framework.Name == 'qb' then
@@ -250,6 +257,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GiveItem(source, itemName, count)
+        if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return false end
         if Config.Menu.InventorySystem == 'ox_inventory' then
             exports.ox_inventory:AddItem(source, itemName, count)
         elseif Config.Menu.InventorySystem == 'qs-inventory' then
@@ -268,6 +276,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.RemoveItem(source, itemName, count)
+        if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return false end
         if Config.Menu.InventorySystem == 'ox_inventory' then
             exports.ox_inventory:RemoveItem(source, itemName, count)
         elseif Config.Menu.InventorySystem == 'qs-inventory' then
@@ -287,6 +296,7 @@ if IsDuplicityVersion() then
 
     function Framework.GetPlayerInventory(source)
         local inventory = {}
+        if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return inventory end
         if Config.Menu.InventorySystem == 'ox_inventory' then
             if GetResourceState('ox_inventory') == 'started' then
                 local ok, items = pcall(function() return exports.ox_inventory:GetInventoryItems(source) end)
@@ -339,6 +349,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.ClearInventory(source)
+        if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return false end
         if Config.Menu.InventorySystem == 'ox_inventory' then
             exports.ox_inventory:ClearInventory(source)
         else
@@ -358,6 +369,10 @@ if IsDuplicityVersion() then
     end
 
     function Framework.ClearWeapons(source)
+        if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then
+            TriggerClientEvent('esx_adminsystem:clearWeapons', source)
+            return true
+        end
         if Config.Menu.InventorySystem == 'ox_inventory' then
             local ok, inventory = pcall(function() return exports.ox_inventory:GetInventoryItems(source) end)
             if ok and inventory then
@@ -400,6 +415,7 @@ if IsDuplicityVersion() then
 
     function Framework.GetAllItems()
         local items = {}
+        if Framework.Name == 'standalone' and Config.Menu.InventorySystem == 'standalone' then return items end
         local addedItems = {}
         local function addItem(name, label, desc, img)
             if not addedItems[name] then
@@ -445,6 +461,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetUsersTable()
+        if Framework.Name == 'standalone' then return nil end
         if Framework.Name == 'esx' then
             return 'users'
         else
@@ -453,6 +470,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetIdentifierColumn()
+        if Framework.Name == 'standalone' then return nil end
         if Framework.Name == 'esx' then
             return 'identifier'
         else
@@ -461,6 +479,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetVehiclesTable()
+        if Framework.Name == 'standalone' then return nil end
         if Framework.Name == 'esx' then
             return 'owned_vehicles'
         else
@@ -469,6 +488,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetVehicleOwnerColumn()
+        if Framework.Name == 'standalone' then return nil end
         if Framework.Name == 'esx' then
             return 'owner'
         else
@@ -481,6 +501,7 @@ if IsDuplicityVersion() then
     end
 
     function Framework.GetVehicleDataColumn()
+        if Framework.Name == 'standalone' then return nil end
         if Framework.Name == 'esx' then
             return 'vehicle'
         else
@@ -567,6 +588,7 @@ if IsDuplicityVersion() then
     end
 else
     function Framework.GetPlayerData()
+        if Framework.Name == 'standalone' then return {} end
         if Framework.Name == 'esx' then
             return ESX.GetPlayerData()
         elseif Framework.Name == 'qb' then
@@ -578,6 +600,10 @@ else
     end
 
     function Framework.GetPlayerGroup()
+        if Framework.Name == 'standalone' then
+            if lib and lib.callback and lib.callback.await then return lib.callback.await('esx_adminsystem:menu:getMyGroup', false) or 'user' end
+            return 'user'
+        end
         local data = Framework.GetPlayerData()
         if not data then return 'user' end
         if Framework.Name == 'esx' then
@@ -593,6 +619,8 @@ else
             return data.group or 'user'
         end
     end
+
+    function Framework.GetGroup() return Framework.GetPlayerGroup() end
 
     function Framework.SpawnVehicle(model, coords, heading, cb)
         local hash = type(model) == 'number' and model or GetHashKey(model)

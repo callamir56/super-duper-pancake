@@ -841,7 +841,7 @@ AddEventHandler('esx_adminsystem:menu:revive', function()
     if Framework.Name == 'esx' then
         TriggerEvent('esx_ambulancejob:revive')
         TriggerEvent('esx:onPlayerSpawn')
-    else
+    elseif Framework.Name == 'qb' or Framework.Name == 'qbx' then
         TriggerEvent('hospital:client:Revive')
     end
 end)
@@ -982,9 +982,12 @@ end)
 if Framework.Name == 'esx' then
     RegisterNetEvent('esx:playerLoaded')
     AddEventHandler('esx:playerLoaded', function() TriggerServerEvent('esx_adminsystem:menu:fetchMyAvatar') end)
-else
+elseif Framework.Name == 'qb' or Framework.Name == 'qbx' then
     RegisterNetEvent('QBCore:Client:OnPlayerLoaded')
     AddEventHandler('QBCore:Client:OnPlayerLoaded', function() TriggerServerEvent('esx_adminsystem:menu:fetchMyAvatar') end)
+else
+    RegisterNetEvent('playerSpawned')
+    AddEventHandler('playerSpawned', function() TriggerServerEvent('esx_adminsystem:menu:fetchMyAvatar') end)
 end
 CreateThread(function()
     Wait(2000)

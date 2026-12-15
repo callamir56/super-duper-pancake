@@ -1,4 +1,6 @@
 {
+    "framework_required": "This feature requires ESX player data.",
+    "inventory_required": "This feature requires a supported inventory system.",
     "not_on_duty": "You are not on duty! Use /aa to enable admin duty.",
     "menu_rank_required": "The admin menu requires director rank or higher.",
     "cannot_spectate_self": "You cannot spectate yourself.",
